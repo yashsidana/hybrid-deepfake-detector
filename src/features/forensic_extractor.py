@@ -338,6 +338,59 @@ def rppg_features(video_path):
 
 FORENSIC_VECTOR_DIM = SRM_DIM + TEXTURE_DIM + LANDMARK_MOTION_DIM + RPPG_DIM + 2  # +2 validity flags
 
+FORENSIC_BREAKDOWN_DIMS = {
+    "srm": SRM_DIM,                      # 24-D SRM noise residuals
+    "texture": TEXTURE_DIM,              # 21-D LBP histogram + entropy + color/edge stats
+    "landmark_motion": LANDMARK_MOTION_DIM,  # 12-D facial landmark dynamics
+    "rppg": RPPG_DIM,                    # 4-D green-channel physiological pulse spectral stats
+    "validity_flags": 2,                 # 2-D [landmark_valid, rppg_valid] (21+2 = 23-D w/ texture)
+    "total": FORENSIC_VECTOR_DIM,        # 63-D total
+}
+
+
+def extract_forensic_details(video_path, face_image, face_sequence):
+    """
+    Extract the 63-D handcrafted forensic vector alongside structured signal metadata.
+
+    Unavailable signals (for instance landmark motion when landmarks cannot be
+    tracked, or rPPG when pulse window is too short) are NEVER filled with fake
+    positive measurements; their sub-vectors remain zero with explicit boolean
+    validity flags (`landmark_valid`, `rppg_valid`) and `unavailable_groups`.
+    """
+    srm = np.nan_to_num(srm_features(face_image), nan=0.0, posinf=0.0, neginf=0.0)
+    texture = np.nan_to_num(texture_features(face_image), nan=0.0, posinf=0.0, neginf=0.0)
+    landmark_raw, landmark_valid = landmark_motion_features(face_sequence)
+    landmark_motion = np.nan_to_num(landmark_raw, nan=0.0, posinf=0.0, neginf=0.0)
+    rppg_raw, rppg_valid = rppg_features(video_path)
+    rppg = np.nan_to_num(rppg_raw, nan=0.0, posinf=0.0, neginf=0.0)
+
+    validity = np.array([float(landmark_valid), float(rppg_valid)], dtype=np.float32)
+    vector = np.concatenate([srm, texture, landmark_motion, rppg, validity]).astype(np.float32)
+    vector = np.nan_to_num(vector, nan=0.0, posinf=0.0, neginf=0.0)
+
+    if vector.shape != (FORENSIC_VECTOR_DIM,):
+        raise AssertionError(
+            f"Forensic feature vector must have shape ({FORENSIC_VECTOR_DIM},), got {vector.shape}."
+        )
+
+    unavailable = []
+    if not landmark_valid:
+        unavailable.append("landmark_motion")
+    if not rppg_valid:
+        unavailable.append("rppg")
+
+    details = {
+        "dimensions": dict(FORENSIC_BREAKDOWN_DIMS),
+        "srm_mean_energy": float(np.mean(np.abs(srm))),
+        "texture_entropy": float(texture[16]) if len(texture) > 16 else None,
+        "landmark_valid": bool(landmark_valid),
+        "landmark_motion_mean": float(np.mean(np.abs(landmark_motion))) if landmark_valid else None,
+        "rppg_valid": bool(rppg_valid),
+        "rppg_peak_ratio": float(rppg[2]) if (rppg_valid and len(rppg) > 2) else None,
+        "unavailable_groups": unavailable,
+    }
+    return vector, details
+
 
 def extract_forensic_vector(video_path, face_image, face_sequence):
     """
@@ -345,21 +398,7 @@ def extract_forensic_vector(video_path, face_image, face_sequence):
     face_image: [224, 224, 3] uint8 BGR, from precompute_faces.py's cache.
     face_sequence: [16, 224, 224, 3] uint8 BGR, from precompute_temporal.py's cache.
 
-    Returns one FORENSIC_VECTOR_DIM-length float32 vector: SRM + texture
-    (always computed -- these only need the single cached face image) +
-    landmark motion + rPPG (each with its own validity flag appended at
-    the end, since these two can legitimately fail on some videos -- e.g.
-    a face MTCNN can't lock onto across a full 5-frame window, or an
-    unreadable/too-short raw video -- without the whole video needing to
-    be dropped from fusion training the way precompute_faces.py /
-    precompute_temporal.py drop videos where face detection fails
-    entirely).
+    Returns one validated 63-D float32 forensic vector.
     """
-    srm = srm_features(face_image)
-    texture = texture_features(face_image)
-    landmark_motion, landmark_valid = landmark_motion_features(face_sequence)
-    rppg, rppg_valid = rppg_features(video_path)
-
-    validity = np.array([float(landmark_valid), float(rppg_valid)], dtype=np.float32)
-
-    return np.concatenate([srm, texture, landmark_motion, rppg, validity]).astype(np.float32)
+    vector, _ = extract_forensic_details(video_path, face_image, face_sequence)
+    return vector

@@ -123,10 +123,10 @@ def stage_precompute():
     print("[1/3] Precomputing Semantic Face Crops...")
     run_module("src.preprocessing.precompute_faces")
     
-    print("[2/3] Precomputing Temporal Optical Flow Sequences...")
+    print("[2/3] Precomputing Temporal RGB Face-Crop Sequences (16 frames)...")
     run_module("src.preprocessing.precompute_temporal")
     
-    print("[3/3] Precomputing Forensic Features (rPPG + Frequency FFT)...")
+    print("[3/3] Precomputing Forensic Features (63-D: SRM, Texture/LBP, Landmark Motion, rPPG)...")
     run_module("src.preprocessing.precompute_forensic")
 
 def stage_train_branches():
@@ -139,10 +139,10 @@ def stage_train_branches():
 
 def stage_fusion():
     print_header("Stage 5: Embedding Extraction & Fusion SVM Training")
-    print("[1/3] Extracting 575-D Multi-Modal Embeddings...")
+    print("[1/3] Extracting 575-D Base Multi-Modal Embeddings (256 + 256 + 63)...")
     run_module("src.modeling.extract_embeddings")
     
-    print("[2/3] Training Distribution Matcher + RBF SVM Fusion Classifier...")
+    print("[2/3] Training Ledoit-Wolf Mahalanobis Matcher + RBF SVM Fusion Classifier (576-D)...")
     run_module("src.modeling.train_fusion")
     
     print("[3/3] Running Final Test Set Evaluation...")
@@ -152,27 +152,41 @@ def stage_ablation():
     print_header("Stage 6: Ablation Study (Branch Importance)")
     run_module("src.modeling.run_ablation")
 
-def stage_cross_dataset():
-    print_header("Stage 7: Cross-Dataset Generalization")
-    print("Direction 1: Train on DFD -> Test on Celeb-DF v2")
+def _run_cross_direction(train_dataset, test_dataset):
+    tag = f"{train_dataset}_to_{test_dataset}"
+    splits_dir = f"data/splits_cross_{tag}"
+    emb_dir = f"data/processed/fusion_cross_{tag}"
+    model_path = f"models/fusion_classifier/fusion_model_cross_{tag}.pkl"
+    train_report = f"saved_models/train_fusion_report_cross_{tag}.json"
+    test_report = f"saved_models/test_fusion_evaluation_report_cross_{tag}.json"
+
+    print(f"Cross-Dataset Direction: Train on {train_dataset} -> Test on {test_dataset}")
     run_module("src.preprocessing.create_cross_dataset_splits", [
-        "--train-dataset", "dfd", "--test-dataset", "celebdf",
-        "--out-dir", "data/splits_cross_dfd_to_celebdf"
+        "--train-dataset", train_dataset, "--test-dataset", test_dataset,
+        "--out-dir", splits_dir
     ])
     run_module("src.modeling.extract_embeddings", [
-        "--splits-root", "data/splits_cross_dfd_to_celebdf",
-        "--output-root", "data/processed/fusion_cross_dfd_to_celebdf"
+        "--splits-root", splits_dir,
+        "--output-root", emb_dir
     ])
     run_module("src.modeling.train_fusion", [
-        "--embeddings-root", "data/processed/fusion_cross_dfd_to_celebdf",
-        "--model-path", "models/fusion_classifier/fusion_model_cross_dfd_to_celebdf.pkl",
-        "--report-path", "saved_models/train_fusion_report_cross_dfd_to_celebdf.json"
+        "--embeddings-root", emb_dir,
+        "--model-path", model_path,
+        "--report-path", train_report
     ])
     run_module("src.modeling.test_fusion", [
-        "--embeddings-root", "data/processed/fusion_cross_dfd_to_celebdf",
-        "--model-path", "models/fusion_classifier/fusion_model_cross_dfd_to_celebdf.pkl",
-        "--report-path", "saved_models/test_fusion_evaluation_report_cross_dfd_to_celebdf.json"
+        "--embeddings-root", emb_dir,
+        "--model-path", model_path,
+        "--report-path", test_report
     ])
+
+def stage_cross_dataset(train_dataset=None, test_dataset=None):
+    print_header("Stage 7: Cross-Dataset Generalization")
+    if train_dataset and test_dataset:
+        _run_cross_direction(train_dataset, test_dataset)
+    else:
+        _run_cross_direction("dfd", "celebdf")
+        _run_cross_direction("celebdf", "dfd")
 
 def main():
     parser = argparse.ArgumentParser(description="Hybrid Deepfake Detector Local Pipeline Runner")
@@ -181,6 +195,8 @@ def main():
         "check", "download", "metadata", "preprocess",
         "train", "fusion", "evaluate", "ablation", "cross-dataset"
     ], help="Run a specific stage")
+    parser.add_argument("--train-dataset", default=None, help="Source dataset for cross-dataset experiment")
+    parser.add_argument("--test-dataset", default=None, help="Target dataset for cross-dataset experiment")
     args = parser.parse_args()
 
     check_gpu()
@@ -203,7 +219,7 @@ def main():
     if args.all or args.stage == "ablation":
         stage_ablation()
     if args.all or args.stage == "cross-dataset":
-        stage_cross_dataset()
+        stage_cross_dataset(args.train_dataset, args.test_dataset)
 
     print_header("Pipeline Execution Completed Successfully!")
 

@@ -28,12 +28,14 @@ class SemanticClassifier(nn.Module):
     heads have learned to use them.
     """
 
-    def __init__(self, num_classes=2, embedding_dim=256):
+    def __init__(self, num_classes=2, embedding_dim=256, input_size=224, pretrained=True):
         super().__init__()
 
-        self.backbone = models.efficientnet_b0(
-            weights=models.EfficientNet_B0_Weights.DEFAULT
-        )
+        weights = models.EfficientNet_B0_Weights.DEFAULT if pretrained else None
+        self.backbone = models.efficientnet_b0(weights=weights)
+        self.embedding_dim = embedding_dim
+        self.input_size = input_size
+        self.num_classes = num_classes
 
         in_features = self.backbone.classifier[1].in_features
 
@@ -52,7 +54,15 @@ class SemanticClassifier(nn.Module):
         self.classifier_head = nn.Linear(embedding_dim, num_classes)
 
     def forward(self, x):
+        if x.ndim != 4 or x.shape[1] != 3:
+            raise ValueError(
+                f"Expected semantic input tensor [B, 3, H, W], got shape {tuple(x.shape)}."
+            )
         pooled_features = self.backbone(x)
         embedding = self.embedding_head(pooled_features)
+        if embedding.shape[1] != self.embedding_dim:
+            raise AssertionError(
+                f"Semantic embedding dim mismatch: expected {self.embedding_dim}, got {embedding.shape[1]}"
+            )
         logits = self.classifier_head(embedding)
         return embedding, logits

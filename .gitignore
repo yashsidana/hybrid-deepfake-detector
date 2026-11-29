@@ -4,9 +4,18 @@
 # Saved models
 /saved_models/
 
-# Python cache
+# Trained fusion classifier (binary artifact, same treatment as saved_models/)
+/models/
+
+# Python cache and test artifacts
 __pycache__/
 *.pyc
+.pytest_cache/
+
+# Environment variables (keep template committed)
+.env
+.env.*
+!.env.example
 
 # Notebook checkpoints
 .ipynb_checkpoints/
@@ -14,11 +23,8 @@ __pycache__/
 # Colab temp files
 /content/
 
-# Trained fusion classifier (binary artifact, same treatment as saved_models/)
-/models/
+# Local scratch artifacts
+scratch/
 
-# Frontend (Vite + React) build tooling -- dist/ IS committed on purpose
-# (see frontend/README.md / root README's Frontend section): Render's
-# Python runtime has no Node, so app.py serves the pre-built dist/
-# directly rather than building it at deploy time.
+# Frontend build tooling (dist/ IS kept committed for Python-only runtimes)
 /frontend/node_modules/

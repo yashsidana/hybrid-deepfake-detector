@@ -117,7 +117,60 @@ def _stratified_group_split(df, group_col, label_col, test_fraction, val_fractio
     return train_df, val_df, test_df
 
 
-def create_splits(metadata_path=METADATA_PATH, splits_dir=SPLITS_DIR):
+def detect_identity_overlap(split_dfs):
+    """
+    Detect any group-level or explicit identity-token overlap across named splits.
+
+    Returns a structured overlap report with `overlap_detected` boolean.
+    """
+    group_sets = {}
+    token_sets = {}
+    for name, split_df in split_dfs.items():
+        if "_group" in split_df.columns:
+            group_sets[name] = set(split_df["_group"])
+        else:
+            group_sets[name] = set(_assign_groups(split_df))
+
+        tokens = set()
+        if "identity" in split_df.columns:
+            for val in split_df["identity"].dropna():
+                for tok in str(val).split(","):
+                    t = tok.strip()
+                    if t:
+                        tokens.add(t)
+        token_sets[name] = tokens
+
+    names = list(split_dfs.keys())
+    group_overlaps = {}
+    token_overlaps = {}
+    for i in range(len(names)):
+        for j in range(i + 1, len(names)):
+            a, b = names[i], names[j]
+            g_ov = sorted(group_sets[a] & group_sets[b])
+            t_ov = sorted(token_sets[a] & token_sets[b])
+            if g_ov:
+                group_overlaps[f"{a}_vs_{b}"] = g_ov
+            if t_ov:
+                token_overlaps[f"{a}_vs_{b}"] = t_ov
+
+    return {
+        "overlap_detected": bool(group_overlaps or token_overlaps),
+        "group_overlap_pairs": group_overlaps,
+        "identity_token_overlap_pairs": token_overlaps,
+    }
+
+
+def _count_unknown_identities(df):
+    if "identity" not in df.columns:
+        return int(len(df))
+    missing = df["identity"].isna() | (df["identity"].astype(str).str.strip() == "")
+    return int(missing.sum())
+
+
+def create_splits(metadata_path=METADATA_PATH, splits_dir=SPLITS_DIR, seed=SEED,
+                  test_fraction=TEST_FRACTION, val_fraction=VAL_FRACTION):
+    import json
+
     if not os.path.exists(metadata_path):
         raise FileNotFoundError(
             f"Metadata not found at {metadata_path}. Run "
@@ -137,19 +190,13 @@ def create_splits(metadata_path=METADATA_PATH, splits_dir=SPLITS_DIR):
 
     train_df, val_df, test_df = _stratified_group_split(
         df, group_col="_group", label_col="label",
-        test_fraction=TEST_FRACTION, val_fraction=VAL_FRACTION, seed=SEED,
+        test_fraction=test_fraction, val_fraction=val_fraction, seed=seed,
     )
 
-    # Sanity check: no group should ever appear in more than one split.
-    train_groups = set(train_df["_group"])
-    val_groups = set(val_df["_group"])
-    test_groups = set(test_df["_group"])
-    overlap = (train_groups & val_groups) | (train_groups & test_groups) | (val_groups & test_groups)
-    if overlap:
+    overlap_report = detect_identity_overlap({"train": train_df, "val": val_df, "test": test_df})
+    if overlap_report["overlap_detected"]:
         raise RuntimeError(
-            f"Identity leakage detected across splits ({len(overlap)} "
-            f"overlapping group(s)) -- this should be impossible with "
-            f"StratifiedGroupKFold and indicates a bug. Not writing CSVs."
+            f"Identity leakage detected across splits: {overlap_report}. Not writing CSVs."
         )
 
     output_cols = ["video_path", "dataset", "identity", "label"]
@@ -159,6 +206,31 @@ def create_splits(metadata_path=METADATA_PATH, splits_dir=SPLITS_DIR):
     val_df[output_cols].to_csv(os.path.join(splits_dir, "val.csv"), index=False)
     test_df[output_cols].to_csv(os.path.join(splits_dir, "test.csv"), index=False)
 
+    train_groups = set(train_df["_group"])
+    val_groups = set(val_df["_group"])
+    test_groups = set(test_df["_group"])
+
+    manifest = {
+        "split_type": "mixed_domain_identity_aware",
+        "seed": int(seed),
+        "test_fraction": float(test_fraction),
+        "val_fraction": float(val_fraction),
+        "unknown_identity_policy": "singleton_group_per_video",
+        "splits": {
+            name: {
+                "rows": int(len(sdf)),
+                "groups": int(sdf["_group"].nunique()),
+                "unknown_identity_rows": _count_unknown_identities(sdf),
+                "label_counts": {str(int(k)): int(v) for k, v in sdf["label"].value_counts().items()},
+                "dataset_counts": {str(k): int(v) for k, v in sdf["dataset"].value_counts().items()},
+            }
+            for name, sdf in (("train", train_df), ("val", val_df), ("test", test_df))
+        },
+        "overlap_report": overlap_report,
+    }
+    with open(os.path.join(splits_dir, "split_manifest.json"), "w", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=2)
+
     print("Splits created successfully (identity-aware, multi-dataset).")
     print(f"Train: {len(train_df)}  (groups: {len(train_groups)})")
     print(f"Val:   {len(val_df)}  (groups: {len(val_groups)})")
@@ -167,6 +239,8 @@ def create_splits(metadata_path=METADATA_PATH, splits_dir=SPLITS_DIR):
     for split_name, split_df in (("train", train_df), ("val", val_df), ("test", test_df)):
         counts = split_df["dataset"].value_counts().to_dict()
         print(f"  {split_name}: {counts}")
+
+    return manifest
 
 
 if __name__ == "__main__":

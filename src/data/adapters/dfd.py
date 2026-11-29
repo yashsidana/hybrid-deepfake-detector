@@ -1,9 +1,7 @@
 import os
 import re
 
-import kagglehub
-
-from src.data.base_dataset import BaseDatasetAdapter, VideoRecord, probe_video
+from src.data.base_dataset import BaseDatasetAdapter, DatasetUnavailableError, VideoRecord, probe_video
 
 # Google/Jigsaw's Deep Fake Detection (DFD) dataset, contributed to the
 # FaceForensics++ ecosystem and released openly for research use. Unlike
@@ -55,6 +53,12 @@ class DFDAdapter(BaseDatasetAdapter):
 
     def download(self, max_retries=10, retry_delay=5):
         import time
+        try:
+            import kagglehub
+        except ImportError as exc:
+            raise DatasetUnavailableError(
+                "kagglehub is required to download DFD. Install it via `pip install kagglehub`."
+            ) from exc
         path = None
         for attempt in range(1, max_retries + 1):
             try:

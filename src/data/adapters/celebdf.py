@@ -1,9 +1,7 @@
 import os
 import re
 
-import kagglehub
-
-from src.data.base_dataset import BaseDatasetAdapter, VideoRecord, probe_video
+from src.data.base_dataset import BaseDatasetAdapter, DatasetUnavailableError, VideoRecord, probe_video
 
 # Celeb-DF v2 filename conventions (identities are encoded in the filename
 # even after setup_dataset.py flattens the folder structure):
@@ -40,6 +38,13 @@ class CelebDFAdapter(BaseDatasetAdapter):
         downloaded under the old, pre-multi-dataset pipeline) is untouched;
         this just re-expresses the same download as an adapter method.
         """
+        try:
+            import kagglehub
+        except ImportError as exc:
+            raise DatasetUnavailableError(
+                "kagglehub is required to download Celeb-DF v2. Install it via `pip install kagglehub`."
+            ) from exc
+
         path = kagglehub.dataset_download(self.KAGGLE_HANDLE)
 
         for class_name in ("real", "fake"):

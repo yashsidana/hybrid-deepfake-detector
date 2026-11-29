@@ -123,14 +123,17 @@ def create_cross_dataset_splits(train_dataset, test_dataset, out_dir,
     # train/val. Cross-dataset identity collisions are extremely unlikely
     # (different datasets use unrelated identity-naming schemes) but check
     # anyway rather than assume.
-    train_val_groups = set(train_df["_group"]) | set(val_df["_group"])
-    test_groups = set(_assign_groups(test_df))
-    # Cross-dataset group tokens are namespaced by construction (different
-    # datasets' identity strings don't collide in practice), but as a
-    # belt-and-suspenders check, confirm the datasets themselves don't
-    # overlap by name -- the real leakage guarantee here is architectural
-    # (test_df is filtered to a dataset never in train_pool at all).
+    test_df = test_df.copy()
+    test_df["_group"] = _assign_groups(test_df)
     assert train_dataset != test_dataset, "train and test dataset must differ for a cross-dataset split"
+
+    from src.preprocessing.create_splits import detect_identity_overlap, _count_unknown_identities
+    overlap_report = detect_identity_overlap({"train": train_df, "val": val_df, "test": test_df})
+    if overlap_report["group_overlap_pairs"] or overlap_report["identity_token_overlap_pairs"]:
+        # Raise if train/val leak within train_dataset; report cross-dataset explicitly.
+        tv_overlap = detect_identity_overlap({"train": train_df, "val": val_df})
+        if tv_overlap["overlap_detected"]:
+            raise RuntimeError(f"Within-dataset identity overlap detected: {tv_overlap}")
 
     output_cols = ["video_path", "dataset", "identity", "label"]
     os.makedirs(out_dir, exist_ok=True)
@@ -138,6 +141,28 @@ def create_cross_dataset_splits(train_dataset, test_dataset, out_dir,
     train_df[output_cols].to_csv(os.path.join(out_dir, "train.csv"), index=False)
     val_df[output_cols].to_csv(os.path.join(out_dir, "val.csv"), index=False)
     test_df[output_cols].to_csv(os.path.join(out_dir, "test.csv"), index=False)
+
+    import json
+    manifest = {
+        "split_type": "cross_dataset",
+        "train_dataset": train_dataset,
+        "test_dataset": test_dataset,
+        "seed": int(seed),
+        "val_fraction": float(val_fraction),
+        "unknown_identity_policy": "singleton_group_per_video",
+        "splits": {
+            name: {
+                "rows": int(len(sdf)),
+                "groups": int(sdf["_group"].nunique()),
+                "unknown_identity_rows": _count_unknown_identities(sdf),
+                "label_counts": {str(int(k)): int(v) for k, v in sdf["label"].value_counts().items()},
+            }
+            for name, sdf in (("train", train_df), ("val", val_df), ("test", test_df))
+        },
+        "overlap_report": overlap_report,
+    }
+    with open(os.path.join(out_dir, "split_manifest.json"), "w", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=2)
 
     print(f"Cross-dataset split created: TRAIN/VAL on '{train_dataset}', TEST on '{test_dataset}'.")
     print(f"  Train: {len(train_df)} (groups: {len(set(train_df['_group']))})")
@@ -151,6 +176,7 @@ def create_cross_dataset_splits(train_dataset, test_dataset, out_dir,
         "(and a distinct --model-path / --report-path) so this experiment's "
         "artifacts don't overwrite the mixed-domain run's."
     )
+    return manifest
 
 
 def main():

@@ -21,7 +21,8 @@ import numpy as np
 import pandas as pd
 from tqdm import tqdm
 
-from src.features.forensic_extractor import extract_forensic_vector
+from src.features.forensic_extractor import FORENSIC_VECTOR_DIM, extract_forensic_vector
+from src.preprocessing.storage import validate_cached_npy
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -42,7 +43,11 @@ def _process_single(row, raw_root, faces_root, sequences_root, save_root):
     save_path = os.path.join(save_root, dataset, video_rel_path.replace(".mp4", ".npy"))
 
     if os.path.exists(save_path):
-        return "cached"
+        valid, _ = validate_cached_npy(
+            save_path, expected_shape=(FORENSIC_VECTOR_DIM,), source_path=video_abs_path
+        )
+        if valid:
+            return "cached"
 
     if not (os.path.exists(face_path) and os.path.exists(seq_path) and os.path.exists(video_abs_path)):
         return "not_ready"
@@ -58,7 +63,7 @@ def _process_single(row, raw_root, faces_root, sequences_root, save_root):
         vector = extract_forensic_vector(video_abs_path, face_image, face_sequence)
         np.save(save_path, vector)
         return "done"
-    except Exception as e:
+    except Exception:
         return "skipped"
 
 

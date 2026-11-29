@@ -15,8 +15,9 @@ import numpy as np
 import pandas as pd
 from tqdm import tqdm
 
-from src.preprocessing.face_detection import detect_face, detect_faces_batch
+from src.preprocessing.face_detection import detect_faces_batch
 from src.preprocessing.frame_sampler import sample_frames
+from src.preprocessing.storage import validate_cached_npy
 
 METADATA_PATH = "data/metadata/metadata.csv"
 RAW_ROOT = "data/raw"
@@ -31,7 +32,7 @@ def process_all(metadata_path=METADATA_PATH, raw_root=RAW_ROOT, save_root=SAVE_R
         )
 
     df = pd.read_csv(metadata_path)
-    skipped = 0
+    stats = {"done": 0, "cached": 0, "skipped": 0, "recomputed_invalid": 0}
 
     for _, row in tqdm(df.iterrows(), total=len(df), desc="Precomputing temporal sequences"):
         dataset = row["dataset"]
@@ -41,25 +42,33 @@ def process_all(metadata_path=METADATA_PATH, raw_root=RAW_ROOT, save_root=SAVE_R
         save_path = os.path.join(save_root, dataset, video_rel_path.replace(".mp4", ".npy"))
 
         if os.path.exists(save_path):
-            continue  # already cached from a previous run -- resumable
+            valid, _ = validate_cached_npy(
+                save_path, expected_shape=(num_frames, 224, 224, 3), source_path=video_abs_path
+            )
+            if valid:
+                stats["cached"] += 1
+                continue
+            stats["recomputed_invalid"] += 1
 
         if not os.path.exists(video_abs_path):
-            skipped += 1
+            stats["skipped"] += 1
             continue
 
         os.makedirs(os.path.dirname(save_path), exist_ok=True)
 
         try:
-            frames = sample_frames(video_abs_path, num_frames=num_frames, size=(224, 224))
+            frames = sample_frames(video_abs_path, num_frames=num_frames, size=(224, 224), allow_empty=False)
             face_sequence = detect_faces_batch(frames)
             np.save(save_path, face_sequence)
+            stats["done"] += 1
         except Exception as e:
-            skipped += 1
+            stats["skipped"] += 1
             print(f"  [skip] {dataset}/{video_rel_path}: {e}")
 
-    if skipped:
-        print(f"Skipped {skipped} video(s) -- see above / run validate.py for details.")
+    if stats["skipped"]:
+        print(f"Skipped {stats['skipped']} video(s) -- see above / run validate.py for details.")
     print(f"\nTemporal face sequences cached to: {save_root}")
+    return stats
 
 
 if __name__ == "__main__":

@@ -1,8 +1,6 @@
 import json
 import os
 
-import kagglehub
-
 from src.data.base_dataset import BaseDatasetAdapter, DatasetUnavailableError, VideoRecord, probe_video
 
 COMPETITION_HANDLE = "deepfake-detection-challenge"
@@ -30,6 +28,12 @@ class DFDCAdapter(BaseDatasetAdapter):
     name = "dfdc"
 
     def download(self, part_index=0):
+        try:
+            import kagglehub
+        except ImportError as exc:
+            raise DatasetUnavailableError(
+                "kagglehub is required to download DFDC. Install it via `pip install kagglehub`."
+            ) from exc
         try:
             path = kagglehub.competition_download(
                 COMPETITION_HANDLE,

@@ -40,9 +40,11 @@ from PIL import Image
 from torchvision import transforms
 from tqdm import tqdm
 
-from src.features.semantic_extractor import SemanticClassifier
-from src.features.temporal_extractor import TemporalClassifier
 from src.features.forensic_extractor import FORENSIC_VECTOR_DIM
+from src.features.fusion import SEMANTIC_DIM, TEMPORAL_DIM
+from src.modeling.checkpoint_loader import load_semantic_model as _central_load_semantic
+from src.modeling.checkpoint_loader import load_temporal_model as _central_load_temporal
+from src.modeling.checkpoint_loader import select_device
 
 SPLITS_ROOT = "data/splits"
 FACES_ROOT = "data/processed/semantic"
@@ -67,28 +69,12 @@ _temporal_normalize = transforms.Normalize(
 
 
 def _load_semantic_model(device):
-    if not os.path.exists(SEMANTIC_CHECKPOINT):
-        raise FileNotFoundError(
-            f"No semantic checkpoint at {SEMANTIC_CHECKPOINT}. Run "
-            f"`python -m src.modeling.train_semantic` first."
-        )
-    model = SemanticClassifier().to(device)
-    checkpoint = torch.load(SEMANTIC_CHECKPOINT, map_location=device)
-    model.load_state_dict(checkpoint["model_state_dict"])
-    model.eval()
+    model, _ = _central_load_semantic(path=SEMANTIC_CHECKPOINT, device=device)
     return model
 
 
 def _load_temporal_model(device):
-    if not os.path.exists(TEMPORAL_CHECKPOINT):
-        raise FileNotFoundError(
-            f"No temporal checkpoint at {TEMPORAL_CHECKPOINT}. Run "
-            f"`python -m src.modeling.train_temporal` first."
-        )
-    model = TemporalClassifier().to(device)
-    checkpoint = torch.load(TEMPORAL_CHECKPOINT, map_location=device)
-    model.load_state_dict(checkpoint["model_state_dict"])
-    model.eval()
+    model, _ = _central_load_temporal(path=TEMPORAL_CHECKPOINT, device=device)
     return model
 
 

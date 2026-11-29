@@ -1,31 +1,31 @@
 import { motion } from 'framer-motion';
 
 const STAGES = [
-  { n: 1, title: 'Dataset Collection', detail: 'Common adapter interface across Celeb-DF v2, DFDC, and more' },
-  { n: 2, title: 'Semantic Feature Extraction', detail: 'EfficientNet-B0 → 256-d embedding' },
-  { n: 3, title: 'Forensic Feature Extraction', detail: 'ResNet-18 + LSTM (temporal) + handcrafted signals' },
-  { n: 4, title: 'Data Preprocessing', detail: 'Concatenate + standardize (StandardScaler)' },
-  { n: 5, title: 'Feature Fusion', detail: 'Weighted concatenation of all branch embeddings' },
-  { n: 6, title: 'Distribution Matching', detail: 'Mahalanobis distance from learned "real" distribution' },
-  { n: 7, title: 'ML Classification', detail: 'Grid-searched SVM, balanced class weighting' },
-  { n: 8, title: 'Web-Based Detection Interface', detail: 'This app — upload, analyze, get a result' },
+  { n: 1, title: 'Dataset Collection', detail: 'Standardized adapters for Celeb-DF v2, DFD, and extensible benchmarks' },
+  { n: 2, title: 'Semantic Feature Extraction', detail: 'EfficientNet-B0 over representative face crop → 256-D embedding' },
+  { n: 3, title: 'Temporal & Forensic Signals', detail: 'ResNet-18 + 1-layer LSTM (256-D) + handcrafted forensic vector (63-D)' },
+  { n: 4, title: 'Feature Fusion', detail: 'Concatenate modalities → 575-D base representation' },
+  { n: 5, title: 'Distribution Matching', detail: 'Ledoit-Wolf Mahalanobis distance from genuine baseline (+1-D → 576-D)' },
+  { n: 6, title: 'Scaling & Classification', detail: 'StandardScaler + balanced RBF-SVM trained on fused features' },
+  { n: 7, title: 'Evaluation & Ablation', detail: 'ROC-AUC, Macro-F1, Balanced Accuracy, EER, cross-dataset validation' },
+  { n: 8, title: 'Web-Based Detection Interface', detail: 'FastAPI + React inference app with per-branch diagnostics' },
 ];
 
 const BRANCHES = [
   {
     name: 'Semantic branch',
     color: 'var(--accent-2)',
-    detail: 'EfficientNet-B0 over a single representative face crop → 256-d embedding.',
+    detail: 'EfficientNet-B0 over a single face crop → 256-D embedding capturing spatial synthesis artifacts.',
   },
   {
     name: 'Temporal branch',
     color: 'var(--accent)',
-    detail: 'ResNet-18 + LSTM over a 16-frame face sequence → 256-d embedding, captures motion.',
+    detail: 'ResNet-18 + 1-layer unidirectional LSTM over a 16-frame RGB face sequence → 256-D temporal embedding.',
   },
   {
     name: 'Forensic branch',
     color: 'var(--accent-3)',
-    detail: 'SRM filtering + texture (LBP) + landmark motion + rPPG → 63-d handcrafted vector.',
+    detail: '24-D SRM residuals + 21-D LBP/texture + 12-D landmark motion + 4-D rPPG + 2 validity flags → 63-D vector.',
   },
 ];
 
@@ -34,9 +34,9 @@ export default function Architecture() {
     <div className="page" style={{ paddingTop: 56 }}>
       <div className="section-title">Architecture</div>
       <h1 style={{ margin: '0 0 8px', fontSize: '2rem' }}>How the pipeline works</h1>
-      <p style={{ color: 'var(--text-dim)', margin: '0 0 40px', maxWidth: 620 }}>
-        Eight stages, end to end — three feature-extraction branches run independently, then fuse
-        into a single classifier.
+      <p style={{ color: 'var(--text-dim)', margin: '0 0 40px', maxWidth: 640 }}>
+        Eight stages, end to end — three feature-extraction branches run independently (256 + 256 + 63 = 575-D),
+        augmented by Ledoit-Wolf Mahalanobis distribution distance (+1-D = 576-D), then classified by a saved RBF-SVM.
       </p>
 
       <div

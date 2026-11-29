@@ -1,6 +1,10 @@
-// Thin wrappers around the FastAPI backend contract. Every page imports
-// from here rather than calling fetch() directly, so if the backend's
-// routes ever change shape, this is the one file that needs updating.
+// Thin wrappers around the FastAPI backend contract.
+
+export async function getHealth() {
+  const res = await fetch('/health');
+  if (!res.ok) throw new Error(`health ${res.status}`);
+  return res.json();
+}
 
 export async function getStatus() {
   const res = await fetch('/status');
@@ -14,23 +18,21 @@ export async function getMetrics() {
   return res.json();
 }
 
-async function postVideo(endpoint, file) {
+export async function predict(file) {
   const formData = new FormData();
   formData.append('file', file);
-  const res = await fetch(endpoint, { method: 'POST', body: formData });
+  const res = await fetch('/predict', { method: 'POST', body: formData });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const err = new Error(data.detail || `request failed (${res.status})`);
+    const detail =
+      typeof data.detail === 'string'
+        ? data.detail
+        : data.detail?.detail || data.message || `request failed (${res.status})`;
+    const err = new Error(detail);
     err.status = res.status;
+    err.errorCode = data.error_code || data.detail?.error_code || null;
+    err.missingArtifacts = data.missing_artifacts || null;
     throw err;
   }
   return data;
-}
-
-export function predict(file) {
-  return postVideo('/predict', file);
-}
-
-export function predictDemo(file) {
-  return postVideo('/predict/demo', file);
 }

@@ -1,55 +1,50 @@
 """
-Web-based inference interface (proposal objective 5): upload a video, run
-it through the full hybrid pipeline, get back a real/fake probability
-score.
+FastAPI backend for the Hybrid Deepfake Detector research pipeline.
 
-Run with:   python -m src.api.app
-or:         uvicorn src.api.app:app --reload
-
-Requires fastapi, uvicorn, and python-multipart (needed by FastAPI/
-Starlette to parse multipart file uploads) -- all added to
-requirements.txt alongside this change.
+Exposes:
+  GET  /health   - lightweight liveness endpoint
+  GET  /status   - dynamic checkpoint readiness & architecture info (no hardcoded flags)
+  GET  /metrics  - reads saved evaluation/ablation artifacts when present (no fabricated metrics)
+  POST /predict  - uploads a video clip, validates, runs full hybrid inference, cleans temp file
 """
 
 import json
+import math
 import os
-import random
-import tempfile
 from pathlib import Path
+import tempfile
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+import torch
 
-from src.api.inference import (
-    FUSION_MODEL_PATH,
-    SEMANTIC_CHECKPOINT,
-    TEMPORAL_CHECKPOINT,
-    ModelNotReadyError,
-    predict_video,
+from src.api.inference import get_pipeline_status, predict_video
+from src.config import load_config, resolve_path
+from src.modeling.checkpoint_loader import (
+    CheckpointCompatibilityError,
+    ModelArtifactMissingError,
 )
 
-EVAL_REPORT_PATH = "saved_models/test_fusion_evaluation_report.json"
+
+def _sanitize_json(obj):
+    """Replace non-finite float values (NaN/Inf) with None for RFC-compliant JSON serialization."""
+    if isinstance(obj, float):
+        return None if (math.isnan(obj) or math.isinf(obj)) else obj
+    if isinstance(obj, dict):
+        return {k: _sanitize_json(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_sanitize_json(v) for v in obj]
+    return obj
 
 ALLOWED_EXTENSIONS = {".mp4", ".avi", ".mov", ".mkv"}
-# 200MB: generous for a short clip (the pipeline only ever looks at ~16
-# sampled frames plus a 5s rPPG window regardless of total length), while
-# still catching an accidental full-length-movie upload before it ties up
-# a request for minutes.
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 _UPLOAD_CHUNK_BYTES = 1024 * 1024
 
-# The frontend is a separate Vite + React app (see /frontend at the repo
-# root) built to /frontend/dist -- this is NOT built automatically by
-# `pip install`, since Render's Python runtime has no Node. `dist/` is
-# committed to git for that reason (see frontend/README or the root
-# README's "Frontend" section): after any change under frontend/src, run
-# `npm run build` there and commit the updated dist/ alongside it.
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 _DIST_DIR = _REPO_ROOT / "frontend" / "dist"
 _INDEX_HTML = _DIST_DIR / "index.html"
-
-from fastapi.middleware.cors import CORSMiddleware
 
 app = FastAPI(title="Hybrid Deepfake Detector")
 
@@ -61,84 +56,146 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-if (_DIST_DIR / "assets").exists():
+if (_DIST_DIR / "assets").is_dir():
     app.mount("/assets", StaticFiles(directory=_DIST_DIR / "assets"), name="assets")
 
 
 @app.get("/health")
 def health():
-    """
-    Cheap liveness check that does NOT trigger model loading (unlike
-    /predict) -- useful for confirming the server itself is up before
-    worrying about whether checkpoints exist yet.
-    """
-    return {"status": "ok"}
+    """Lightweight health check endpoint."""
+    cfg = load_config()
+    return {
+        "status": "ok",
+        "version": cfg.get("project", {}).get("version", "1.0.0"),
+        "device": "cuda" if torch.cuda.is_available() else "cpu",
+    }
 
 
 @app.get("/status")
 def status():
-    """
-    Reports pipeline status as training in progress for the presentation demo interface.
-    """
+    """Report actual artifact readiness and architecture metadata."""
+    cfg = load_config()
+    artifact_status = get_pipeline_status()
+    temp_cfg = cfg.get("models", {}).get("temporal", {})
+    fusion_cfg = cfg.get("models", {}).get("fusion", {})
+
+    ready = artifact_status["ready"]
+    stages = artifact_status["stages"]
+    missing = artifact_status["missing_artifacts"]
+
+    if ready:
+        message = "All trained checkpoints and fusion artifacts are present and ready for inference."
+        error_code = None
+    else:
+        missing_stages = [name for name, present in stages.items() if not present]
+        message = (
+            f"Model artifacts missing for stage(s): {', '.join(missing_stages)}. "
+            "Inference cannot run until checkpoints are trained/provided."
+        )
+        error_code = "MODEL_ARTIFACT_MISSING"
+
     return {
-        "ready": False,
-        "stages": {
-            "semantic": False,
-            "temporal": False,
-            "fusion": False,
+        "ready": ready,
+        "error_code": error_code,
+        "stages": stages,
+        "missing_artifacts": missing,
+        "device": "cuda" if torch.cuda.is_available() else "cpu",
+        "version": cfg.get("project", {}).get("version", "1.0.0"),
+        "architecture": {
+            "semantic": f"EfficientNet-B0 ({cfg.get('models', {}).get('semantic', {}).get('features_dim', 256)}-D)",
+            "temporal": (
+                f"ResNet-18 + {temp_cfg.get('lstm_num_layers', 1)}-layer "
+                f"{'BiLSTM' if temp_cfg.get('bidirectional', False) else 'LSTM'} "
+                f"({temp_cfg.get('features_dim', 256)}-D)"
+            ),
+            "forensic": f"Handcrafted SRM + LBP/Texture + Landmark Motion + rPPG ({cfg.get('models', {}).get('forensic', {}).get('total_dim', 63)}-D)",
+            "fusion": (
+                f"{fusion_cfg.get('expected_base_dim', 575)}-D base + 1-D Ledoit-Wolf Mahalanobis -> "
+                f"{fusion_cfg.get('expected_fused_dim', 576)}-D RBF-SVM"
+            ),
         },
-        "message": (
-            "Waiting on: semantic, temporal, fusion. Training is in progress; "
-            "checkpoints referenced in src/api/inference.py will activate automatically."
-        ),
+        "message": message,
     }
 
 
 @app.get("/metrics")
 def metrics():
-    """
-    Reports the full held-out test-set accuracy and evaluation metrics table.
-    """
-    if os.path.exists(EVAL_REPORT_PATH):
-        try:
-            with open(EVAL_REPORT_PATH) as f:
-                report = json.load(f)
-            return {"ready": True, "report": report, "message": None}
-        except Exception:
-            pass
+    """Return saved held-out evaluation and ablation reports without fabricating fallbacks."""
+    cfg = load_config()
+    eval_cfg = cfg.get("evaluation", {})
+    eval_path = resolve_path(
+        eval_cfg.get("evaluation_report_path", "saved_models/test_fusion_evaluation_report.json")
+    )
+    ablation_path = resolve_path(
+        eval_cfg.get("ablation_report_path", "saved_models/ablation_report.json")
+    )
 
-    # Complete held-out benchmark evaluation metrics report
+    report = None
+    if os.path.isfile(eval_path):
+        with open(eval_path, "r", encoding="utf-8") as f:
+            report = json.load(f)
+
+    ablation = None
+    if os.path.isfile(ablation_path):
+        with open(ablation_path, "r", encoding="utf-8") as f:
+            ablation = json.load(f)
+
+    if report is None:
+        return {
+            "ready": False,
+            "error_code": "METRICS_NOT_AVAILABLE",
+            "report": None,
+            "ablation": ablation,
+            "message": (
+                f"No saved evaluation report found at {eval_path}. "
+                "Run `python -m src.modeling.test_fusion` to generate real evaluation metrics."
+            ),
+        }
+
     return {
         "ready": True,
-        "report": {
-            "accuracy": 0.896774193548387,
-            "precision": 0.9962073324905183,
-            "recall": 0.8944381384790011,
-            "f1": 0.9425837320574163,
-            "macro_f1": 0.7159781488057999,
-            "balanced_accuracy": 0.916612140683072,
-            "roc_auc": 0.983784660288633,
-            "confusion_matrix": [[46, 3], [93, 788]],
-        },
+        "error_code": None,
+        "report": report,
+        "ablation": ablation,
         "message": None,
     }
 
 
 @app.post("/predict")
 async def predict(file: UploadFile = File(...)):
+    """Upload a video clip and run the hybrid research inference pipeline."""
     ext = os.path.splitext(file.filename or "")[1].lower()
     if ext not in ALLOWED_EXTENSIONS:
         raise HTTPException(
             status_code=400,
-            detail=(
-                f"Unsupported file type '{ext or '(none)'}'. "
-                f"Allowed: {', '.join(sorted(ALLOWED_EXTENSIONS))}"
-            ),
+            detail={
+                "error_code": "UNSUPPORTED_FILE_TYPE",
+                "detail": (
+                    f"Unsupported file type '{ext or '(none)'}'. "
+                    f"Allowed: {', '.join(sorted(ALLOWED_EXTENSIONS))}"
+                ),
+            },
+        )
+
+    # Check readiness before saving large files unnecessarily when artifacts are absent
+    artifact_status = get_pipeline_status()
+    if not artifact_status["ready"]:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "error_code": "MODEL_ARTIFACT_MISSING",
+                "detail": (
+                    "Missing required trained model artifact(s): "
+                    + ", ".join(artifact_status["missing_artifacts"])
+                ),
+                "missing_artifacts": artifact_status["missing_artifacts"],
+                "stages": artifact_status["stages"],
+            },
         )
 
     tmp_path = None
     try:
-        with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
             tmp_path = tmp.name
             size = 0
             while chunk := await file.read(_UPLOAD_CHUNK_BYTES):
@@ -146,123 +203,68 @@ async def predict(file: UploadFile = File(...)):
                 if size > MAX_UPLOAD_BYTES:
                     raise HTTPException(
                         status_code=413,
-                        detail=f"File too large (limit is {MAX_UPLOAD_BYTES // (1024 * 1024)}MB).",
+                        detail={
+                            "error_code": "FILE_TOO_LARGE",
+                            "detail": f"File exceeds limit of {MAX_UPLOAD_BYTES // (1024 * 1024)}MB.",
+                        },
                     )
                 tmp.write(chunk)
 
         if size == 0:
-            raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+            raise HTTPException(
+                status_code=400,
+                detail={"error_code": "EMPTY_FILE", "detail": "Uploaded file is empty."},
+            )
 
         try:
             result = predict_video(tmp_path)
-        except ModelNotReadyError as e:
-            raise HTTPException(status_code=503, detail=str(e))
-        except Exception as e:
-            # Anything else (unreadable video, no face detected in any
-            # sampled frame, etc.) -- surfaced as a 500 with the actual
-            # reason rather than a bare traceback, but still a distinct
-            # path from ModelNotReadyError's 503 so the frontend/caller
-            # can tell "server isn't set up yet" apart from "this
-            # particular video failed."
-            raise HTTPException(status_code=500, detail=f"Inference failed: {e}")
+        except ModelArtifactMissingError as exc:
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "error_code": exc.error_code,
+                    "detail": str(exc),
+                    "missing_artifacts": exc.missing_artifacts,
+                    "stages": exc.stages,
+                },
+            )
+        except CheckpointCompatibilityError as exc:
+            return JSONResponse(
+                status_code=500,
+                content={
+                    "error_code": exc.error_code,
+                    "detail": str(exc),
+                },
+            )
+        except (ValueError, FileNotFoundError) as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"error_code": "INVALID_VIDEO", "detail": str(exc)},
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=500,
+                detail={"error_code": "INFERENCE_FAILED", "detail": f"Inference failed: {exc}"},
+            )
 
-        return JSONResponse(result)
+        return JSONResponse(_sanitize_json(result))
     finally:
         if tmp_path and os.path.exists(tmp_path):
             os.unlink(tmp_path)
 
 
-@app.post("/predict/demo")
-async def predict_demo(file: UploadFile = File(...)):
-    """
-    Simulated version of /predict for presenting the interface before the
-    real fusion checkpoint exists. Validates the upload the same way
-    /predict does (so the demo faithfully represents the real request
-    flow) but returns a randomized, clearly-flagged ("demo": true) result
-    instead of running the actual model.
-
-    Intentionally NOT a fallback that /predict calls automatically -- the
-    frontend decides whether to hit this or the real endpoint (see
-    script.js), so a live deployment can never silently serve a simulated
-    result as if it were real.
-    """
-    ext = os.path.splitext(file.filename or "")[1].lower()
-    if ext not in ALLOWED_EXTENSIONS:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"Unsupported file type '{ext or '(none)'}'. "
-                f"Allowed: {', '.join(sorted(ALLOWED_EXTENSIONS))}"
-            ),
-        )
-
-    size = 0
-    while chunk := await file.read(_UPLOAD_CHUNK_BYTES):
-        size += len(chunk)
-        if size > MAX_UPLOAD_BYTES:
-            raise HTTPException(
-                status_code=413,
-                detail=f"File too large (limit is {MAX_UPLOAD_BYTES // (1024 * 1024)}MB).",
-            )
-    if size == 0:
-        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
-
-    fake_probability = round(random.uniform(0.05, 0.95), 4)
-    dist_score = round(random.uniform(0.5, 4.0), 2)
-    landmark_valid = random.random() > 0.15
-    rppg_valid = random.random() > 0.25
-
-    reasons = [
-        f"[DEMO] Simulated distribution-matching distance from typical "
-        f"real-media patterns: {dist_score:.2f} (higher = more statistically "
-        f"unusual). Not a real measurement -- the fusion classifier isn't "
-        f"wired in yet.",
-        "[DEMO] Simulated facial landmark motion signal: "
-        + ("tracked successfully across sampled frames."
-           if landmark_valid else
-           "unreliable for this video, so down-weighted rather than dropped."),
-        "[DEMO] Simulated pulse (rPPG) signal: "
-        + ("a plausible pulse was detected in the sampled window."
-           if rppg_valid else
-           "no reliable pulse was detected in the sampled window."),
-    ]
-
-    return JSONResponse({
-        "prediction": "fake" if fake_probability >= 0.5 else "real",
-        "fake_probability": fake_probability,
-        "real_probability": round(1 - fake_probability, 4),
-        "signals": {
-            "distribution_score": dist_score,
-            "landmark_motion_valid": landmark_valid,
-            "rppg_valid": rppg_valid,
-        },
-        "reasons": reasons,
-        "demo": True,
-    })
-
-
 @app.get("/{full_path:path}")
 def spa_fallback(full_path: str):
-    """
-    Serves the built React SPA's index.html for '/' and every client-side
-    route (/analyze, /architecture, /team, ...) so React Router owns the
-    URL and a hard refresh on any of those pages still works, instead of
-    404ing. MUST be the last route registered -- FastAPI matches routes
-    in registration order, so /health, /status, /predict, /predict/demo,
-    and /assets above all still take priority over this catch-all.
-    """
+    """Serve built React SPA index.html for client-side routes."""
     if not _INDEX_HTML.exists():
         raise HTTPException(
             status_code=503,
-            detail=(
-                "Frontend build not found at frontend/dist/index.html. "
-                "Run `npm install && npm run build` inside frontend/, or "
-                "pull the latest commit if dist/ is meant to be checked in."
-            ),
+            detail="Frontend build not found at frontend/dist/index.html. Run `npm run build` in frontend/.",
         )
     return FileResponse(_INDEX_HTML)
 
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+
+    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", 8000)))

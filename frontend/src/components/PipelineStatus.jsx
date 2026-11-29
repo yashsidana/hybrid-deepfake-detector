@@ -3,7 +3,7 @@ import { motion } from 'framer-motion';
 const STAGE_LABELS = {
   semantic: 'Semantic branch (EfficientNet-B0)',
   temporal: 'Temporal branch (ResNet-18 + LSTM)',
-  fusion: 'Fusion + distribution matching (SVM)',
+  fusion: 'Fusion + Mahalanobis + SVM',
 };
 
 export default function PipelineStatus({ status, loading }) {
@@ -21,8 +21,8 @@ export default function PipelineStatus({ status, loading }) {
             borderColor: loading ? 'var(--border)' : ready ? 'var(--real)' : 'var(--pending)',
           }}
         >
-          <Dot color={loading ? 'var(--text-dimmer)' : ready ? 'var(--real)' : 'var(--pending)'} pulse={!loading} />
-          {loading ? 'Checking…' : ready ? 'Model ready' : 'Training in progress'}
+          <Dot color={loading ? 'var(--text-dimmer)' : ready ? 'var(--real)' : 'var(--pending)'} pulse={!loading && !ready} />
+          {loading ? 'Checking…' : ready ? 'Model ready' : 'Artifacts missing'}
         </span>
       </div>
 
@@ -54,8 +54,8 @@ export default function PipelineStatus({ status, loading }) {
       <p style={{ margin: '14px 0 0', fontSize: '0.83rem', color: 'var(--text-dimmer)', lineHeight: 1.5 }}>
         {status?.message ||
           (ready
-            ? 'All checkpoints loaded — predictions are from the live model.'
-            : 'Waiting on training. This flips automatically once checkpoints exist — no frontend changes needed.')}
+            ? 'All checkpoints loaded — predictions run against saved research artifacts.'
+            : 'Required trained checkpoints are missing. Run offline training before running live inference.')}
       </p>
     </div>
   );

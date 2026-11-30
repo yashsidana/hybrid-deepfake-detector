@@ -23,7 +23,7 @@ export default function Home() {
       <motion.div variants={container} initial="hidden" animate="show">
         <motion.div variants={item} className="pill" style={{ marginBottom: 20 }}>
           <span style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--accent-2)' }} />
-          Capstone project · mid-semester build
+          Capstone project · hybrid research build
         </motion.div>
 
         <motion.h1

@@ -39,7 +39,7 @@ class ModelArtifactMissingError(FileNotFoundError):
             message = (
                 "Missing required trained model artifact(s): "
                 + ", ".join(self.missing_artifacts)
-                + ". Run the offline training pipeline before running inference."
+                + ". Verify the configured artifact paths in config/config.yaml."
             )
         super().__init__(message)
 

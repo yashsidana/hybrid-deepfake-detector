@@ -55,7 +55,7 @@ export default function PipelineStatus({ status, loading }) {
         {status?.message ||
           (ready
             ? 'All checkpoints loaded — predictions run against saved research artifacts.'
-            : 'Required trained checkpoints are missing. Run offline training before running live inference.')}
+            : 'Required model artifact file(s) not found at the configured paths.')}
       </p>
     </div>
   );

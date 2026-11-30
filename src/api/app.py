@@ -89,8 +89,8 @@ def status():
     else:
         missing_stages = [name for name, present in stages.items() if not present]
         message = (
-            f"Model artifacts missing for stage(s): {', '.join(missing_stages)}. "
-            "Inference cannot run until checkpoints are trained/provided."
+            f"Model artifact file(s) missing for stage(s): {', '.join(missing_stages)}. "
+            "Check the configured checkpoint paths before running inference."
         )
         error_code = "MODEL_ARTIFACT_MISSING"
 

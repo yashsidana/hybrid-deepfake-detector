@@ -30,7 +30,7 @@ export default function MetricsPanel({ metrics, loading }) {
             borderColor: loading ? 'var(--border)' : ready ? 'var(--real)' : 'var(--pending)',
           }}
         >
-          {loading ? 'Checking…' : ready ? 'Held-out test set' : 'Pending training'}
+          {loading ? 'Checking…' : ready ? 'Held-out test set' : 'Unavailable'}
         </span>
       </div>
 
@@ -94,7 +94,7 @@ export default function MetricsPanel({ metrics, loading }) {
       ) : (
         <p style={{ margin: '14px 0 0', fontSize: '0.83rem', color: 'var(--text-dimmer)', lineHeight: 1.5 }}>
           {metrics?.message ||
-            'No evaluation report yet — this fills in automatically once the fused classifier is trained and evaluated on the held-out test set.'}
+            'Evaluation report file not found at the configured path.'}
         </p>
       )}
     </div>

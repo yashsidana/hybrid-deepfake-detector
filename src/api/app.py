@@ -3,29 +3,24 @@ FastAPI backend for the Hybrid Deepfake Detector research pipeline.
 
 Exposes:
   GET  /health   - lightweight liveness endpoint
-  GET  /status   - dynamic checkpoint readiness & architecture info (no hardcoded flags)
-  GET  /metrics  - reads saved evaluation/ablation artifacts when present (no fabricated metrics)
-  POST /predict  - uploads a video clip, validates, runs full hybrid inference, cleans temp file
+  GET  /status   - dynamic checkpoint readiness & architecture metadata
+  GET  /metrics  - reads saved evaluation/ablation artifacts when present
+  POST /predict  - uploads a video clip, validates, runs full 576-D hybrid inference
 """
 
 import json
 import math
 import os
-from pathlib import Path
+import sys
 import tempfile
+from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-import torch
 
-from src.api.inference import get_pipeline_status, predict_video
 from src.config import load_config, resolve_path
-from src.modeling.checkpoint_loader import (
-    CheckpointCompatibilityError,
-    ModelArtifactMissingError,
-)
 
 
 def _sanitize_json(obj):
@@ -37,6 +32,39 @@ def _sanitize_json(obj):
     if isinstance(obj, list):
         return [_sanitize_json(v) for v in obj]
     return obj
+
+
+def _current_device_label() -> str:
+    torch_mod = sys.modules.get("torch")
+    if torch_mod is not None and torch_mod.cuda.is_available():
+        return "cuda"
+    return "cpu"
+
+
+def get_pipeline_status(config_path=None):
+    """Expose artifact readiness status without loading model weights into RAM."""
+    cfg = load_config(config_path)
+    models_cfg = cfg.get("models", {})
+    paths = {
+        "semantic": resolve_path(
+            models_cfg.get("semantic", {}).get("weights_path", "saved_models/semantic_checkpoint.pth")
+        ),
+        "temporal": resolve_path(
+            models_cfg.get("temporal", {}).get("weights_path", "saved_models/temporal_checkpoint.pth")
+        ),
+        "fusion": resolve_path(
+            models_cfg.get("fusion", {}).get("model_path", "models/fusion_classifier/fusion_model.pkl")
+        ),
+    }
+    stages = {name: os.path.isfile(path) for name, path in paths.items()}
+    missing = [paths[name] for name, exists in stages.items() if not exists]
+    return {
+        "ready": len(missing) == 0,
+        "stages": stages,
+        "paths": paths,
+        "missing_artifacts": missing,
+    }
+
 
 ALLOWED_EXTENSIONS = {".mp4", ".avi", ".mov", ".mkv"}
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
@@ -67,7 +95,7 @@ def health():
     return {
         "status": "ok",
         "version": cfg.get("project", {}).get("version", "1.0.0"),
-        "device": "cuda" if torch.cuda.is_available() else "cpu",
+        "device": _current_device_label(),
     }
 
 
@@ -81,7 +109,7 @@ def status():
 
     ready = artifact_status["ready"]
     stages = artifact_status["stages"]
-    missing = artifact_status["missing_artifacts"]
+    missing = artifact_status.get("missing_artifacts", [])
 
     if ready:
         message = "All trained checkpoints and fusion artifacts are present and ready for inference."
@@ -99,7 +127,7 @@ def status():
         "error_code": error_code,
         "stages": stages,
         "missing_artifacts": missing,
-        "device": "cuda" if torch.cuda.is_available() else "cpu",
+        "device": _current_device_label(),
         "version": cfg.get("project", {}).get("version", "1.0.0"),
         "architecture": {
             "semantic": f"EfficientNet-B0 ({cfg.get('models', {}).get('semantic', {}).get('features_dim', 256)}-D)",
@@ -177,7 +205,6 @@ async def predict(file: UploadFile = File(...)):
             },
         )
 
-    # Check readiness before saving large files unnecessarily when artifacts are absent
     artifact_status = get_pipeline_status()
     if not artifact_status["ready"]:
         return JSONResponse(
@@ -186,9 +213,9 @@ async def predict(file: UploadFile = File(...)):
                 "error_code": "MODEL_ARTIFACT_MISSING",
                 "detail": (
                     "Missing required trained model artifact(s): "
-                    + ", ".join(artifact_status["missing_artifacts"])
+                    + ", ".join(artifact_status.get("missing_artifacts", []))
                 ),
-                "missing_artifacts": artifact_status["missing_artifacts"],
+                "missing_artifacts": artifact_status.get("missing_artifacts", []),
                 "stages": artifact_status["stages"],
             },
         )
@@ -215,6 +242,12 @@ async def predict(file: UploadFile = File(...)):
                 status_code=400,
                 detail={"error_code": "EMPTY_FILE", "detail": "Uploaded file is empty."},
             )
+
+        from src.api.inference import predict_video
+        from src.modeling.checkpoint_loader import (
+            CheckpointCompatibilityError,
+            ModelArtifactMissingError,
+        )
 
         try:
             result = predict_video(tmp_path)

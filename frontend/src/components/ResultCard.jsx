@@ -134,6 +134,8 @@ export default function ResultCard({ result, file, previewUrl, onReset }) {
           {result.model_version && <span>Model {result.model_version}</span>}
           {num(time) !== null && <span>Processed in {(time / 1000).toFixed(1)} s</span>}
           {meta.device && <span>Device {meta.device}</span>}
+          {meta.resolution && <span>{meta.resolution}</span>}
+          {num(meta.duration_sec) !== null && <span>{meta.duration_sec.toFixed(1)} s clip</span>}
           {meta.frames_sampled != null && <span>{meta.frames_sampled} frames sampled</span>}
           {meta.fused_dim != null && <span>{meta.fused_dim}-D fused vector</span>}
         </div>

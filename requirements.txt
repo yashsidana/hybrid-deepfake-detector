@@ -1,22 +1,20 @@
-numpy
+numpy>=1.24.0,<2.0.0
 # headless build: no GUI/highgui deps (cv2.imshow etc. aren't used anywhere
-# in this codebase), which is what most hosted platforms (Render, HF
-# Spaces, plain Docker) need -- the regular opencv-python package fails to
-# import on those with "libGL.so.1: cannot open shared object file".
-opencv-python-headless
-torch
-torchvision
-facenet-pytorch
-scikit-learn
+# in this codebase), which is what most hosted platforms need
+opencv-python-headless<4.12
+torch>=2.2.0,<2.3.0
+torchvision>=0.17.0,<0.18.0
+facenet-pytorch==2.6.0
+scikit-learn==1.9.0
 pyyaml
-matplotlib
-pillow
+matplotlib<3.10
+pillow>=10.2.0,<10.3.0
 tqdm
-scipy
-pandas
+scipy<1.16
+pandas<2.3
 huggingface_hub
 kagglehub
 joblib
-fastapi
+fastapi>=0.115.0,<0.120.0
 uvicorn
 python-multipart

@@ -3,16 +3,15 @@ import { getStatus, predict } from '../api.js';
 import Dropzone from '../components/Dropzone.jsx';
 import ResultCard from '../components/ResultCard.jsx';
 import PipelineStatus from '../components/PipelineStatus.jsx';
+import { MetricsSummaryCard } from '../components/MetricsPanel.jsx';
 import Icon from '../components/Icon.jsx';
 
-// Mirrors the backend contract in src/api/app.py (ALLOWED_EXTENSIONS, MAX_UPLOAD_BYTES).
 const ALLOWED_EXTS = ['.mp4', '.avi', '.mov', '.mkv'];
 const MAX_BYTES = 200 * 1024 * 1024;
 
 const fmtSize = (b) => (b >= 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 const fmtDur = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
-/** Turn a thrown error into a title + body a person can act on. */
 function describeError(err) {
   if (err?.name === 'TypeError') {
     return {
@@ -27,7 +26,7 @@ function describeError(err) {
     case 502:
     case 504:
       return { title: 'The request timed out', body: 'The server took too long to respond. Try a shorter clip, or try again shortly.' };
-    case 503: return { title: 'Analysis is unavailable', body: detail || 'The model artifacts are not available on the server.' };
+    case 503: return { title: 'Model is not ready', body: detail || 'One or more checkpoints are missing on the server.' };
     default: return { title: 'Analysis failed', body: detail || 'An unexpected error occurred while analyzing the video.' };
   }
 }
@@ -48,8 +47,8 @@ export default function Analyze() {
   const loadStatus = useCallback(() => {
     setStatusLoading(true);
     getStatus()
-      .then(setStatus)
-      .catch(() => setStatus({ ready: false, message: 'Could not reach the backend status endpoint. The service may be starting up.' }))
+      .then((s) => setStatus(s))
+      .catch(() => setStatus({ ready: false, message: 'Could not reach the backend service.' }))
       .finally(() => setStatusLoading(false));
   }, []);
 
@@ -62,7 +61,6 @@ export default function Analyze() {
     return () => URL.revokeObjectURL(url);
   }, [file]);
 
-  // Real elapsed time while the request is in flight (no fabricated percentage).
   useEffect(() => {
     if (!busy) return;
     const start = Date.now();
@@ -107,13 +105,18 @@ export default function Analyze() {
   }
 
   async function onAnalyze() {
-    if (!file || !status?.ready || submitting.current) return;
+    if (!file || submitting.current) return;
+    if (status && !status.ready) {
+      setError({ title: 'Model is not ready', body: status.message || 'Checkpoints are not loaded on the server.' });
+      return;
+    }
     submitting.current = true;
     setBusy(true);
     setError(null);
     setResult(null);
     try {
-      setResult(await predict(file));
+      const data = await predict(file);
+      setResult(data);
     } catch (err) {
       setError(describeError(err));
     } finally {
@@ -122,8 +125,7 @@ export default function Analyze() {
     }
   }
 
-  const ready = !!status?.ready;
-  const canAnalyze = !!file && ready && !busy;
+  const canAnalyze = !!file && !busy && (statusLoading || status?.ready !== false);
 
   return (
     <>
@@ -133,8 +135,8 @@ export default function Analyze() {
             <span className="eyebrow">Detect Media</span>
             <h1>Analyze a video</h1>
             <p className="lead">
-              Upload a clip to check it for signs of manipulation or AI generation. The full hybrid pipeline runs on
-              the server and returns a classification with the signals behind it.
+              Upload a clip to check it for signs of manipulation or AI generation. The backend runs all three
+              branches and returns a fused verdict with per-branch probabilities and forensic cues.
             </p>
           </div>
         </div>
@@ -150,7 +152,7 @@ export default function Analyze() {
               </div>
               <div className="panel-body">
                 {!file ? (
-                  <Dropzone onFile={onFile} disabled={busy} />
+                  <Dropzone onFile={onFile} disabled={busy} maxMb={200} />
                 ) : (
                   <>
                     <div className="file-row">
@@ -168,7 +170,7 @@ export default function Analyze() {
                           Replace
                           <input
                             type="file"
-                            accept=".mp4,.avi,.mov,.mkv"
+                            accept={ALLOWED_EXTS.join(',')}
                             hidden
                             disabled={busy}
                             onChange={(e) => { onFile(e.target.files[0]); e.target.value = ''; }}
@@ -220,9 +222,9 @@ export default function Analyze() {
                     </div>
                     <div className="indeterminate" />
                     <ul>
-                      <li>Uploading and sampling frames, then locating faces</li>
-                      <li>Extracting semantic, temporal and forensic features</li>
-                      <li>Fusing features and scoring with the classifier</li>
+                      <li>Sampling frames and locating faces with MTCNN</li>
+                      <li>Extracting semantic (256-D), temporal (256-D) and forensic (63-D) features</li>
+                      <li>Computing Mahalanobis distance and scoring with the fused RBF-SVM</li>
                     </ul>
                     <p className="muted" style={{ fontSize: 13, marginTop: 12 }}>
                       Longer clips take longer. Keep this tab open until the result appears.
@@ -235,11 +237,6 @@ export default function Analyze() {
                     {busy ? (<><span className="spinner" /> Analyzing…</>) : (<>Analyze Media <Icon name="arrow" /></>)}
                   </button>
                   {!file && !busy && <span className="hint">Select a video to begin.</span>}
-                  {file && !statusLoading && !ready && (
-                    <span className="hint" style={{ color: 'var(--warn)' }}>
-                      Analysis is currently unavailable. See service status.
-                    </span>
-                  )}
                 </div>
               </div>
             </div>
@@ -247,6 +244,8 @@ export default function Analyze() {
 
           <aside className="side" aria-label="Tool information">
             <PipelineStatus status={status} loading={statusLoading} onRetry={loadStatus} />
+
+            <MetricsSummaryCard />
 
             <section className="panel" aria-labelledby="req-h">
               <div className="panel-head"><h3 id="req-h">Requirements</h3></div>

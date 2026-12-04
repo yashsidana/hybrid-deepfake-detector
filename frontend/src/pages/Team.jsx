@@ -2,11 +2,31 @@ import { REPO_URL } from '../components/Footer.jsx';
 import { GithubIcon } from '../components/Icon.jsx';
 
 const TEAM = [
-  { roll: '102303497', name: 'Sarthak Gaba' },
-  { roll: '102303945', name: 'Hardik Abrol' },
-  { roll: '102303907', name: 'Gaurang Mangla' },
-  { roll: '102303973', name: 'Yash Sidana' },
-  { roll: '102303268', name: 'Kaushik Arora' },
+  {
+    roll: '102303497',
+    name: 'Sarthak Gaba',
+    role: 'Dataset collection, preprocessing, and preparation of training/testing data (Celeb-DF v2, DFD)',
+  },
+  {
+    roll: '102303945',
+    name: 'Hardik Abrol',
+    role: 'Web interface development and backend integration (upload, processing, result display)',
+  },
+  {
+    roll: '102303907',
+    name: 'Gaurang Mangla',
+    role: 'Temporal motion analysis and handcrafted forensic feature extraction modules',
+  },
+  {
+    roll: '102303973',
+    name: 'Yash Sidana',
+    role: 'Semantic feature extraction (CNN-based vision models) and pipeline integration',
+  },
+  {
+    roll: '102303268',
+    name: 'Kaushik Arora',
+    role: 'Machine learning classification models, system evaluation, and analysis',
+  },
 ];
 
 export default function Team() {
@@ -17,7 +37,7 @@ export default function Team() {
           <div className="inner">
             <span className="eyebrow">Team</span>
             <h1>Hybrid Framework for Detection of AI-Generated Media</h1>
-            <p className="lead">Capstone project, BE Third Year, CoE/CSE, CPG No. 30.</p>
+            <p className="lead">Capstone project — BE Fourth Year, CoE/CSE, CPG 2026-30.</p>
             <p className="muted">
               Computer Science and Engineering Department, Thapar Institute of Engineering and Technology, Patiala.
             </p>
@@ -37,6 +57,9 @@ export default function Team() {
                 <div>
                   <b>{m.name}</b>
                   <span>{m.roll}</span>
+                  <p className="muted" style={{ fontSize: 13.5, lineHeight: 1.5, margin: '8px 0 0' }}>
+                    {m.role}
+                  </p>
                 </div>
               </li>
             ))}

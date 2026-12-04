@@ -17,17 +17,17 @@ const STEPS = [
 
 const BRANCHES = [
   { title: 'Semantic branch', text: 'EfficientNet-B0 inspects a single face crop for spatial artifacts left by synthesis or blending.', chips: ['EfficientNet-B0', '256-D'] },
-  { title: 'Temporal branch', text: 'ResNet-18 features over a 16-frame face sequence feed an LSTM that looks for inconsistency between frames.', chips: ['ResNet-18 + LSTM', '256-D'] },
-  { title: 'Forensic branch', text: 'Signal-processing cues: SRM noise residuals, LBP texture, facial landmark motion and a remote-pulse (rPPG) estimate.', chips: ['SRM · LBP · rPPG', '63-D'] },
+  { title: 'Temporal branch', text: 'ResNet-18 features over a 16-frame face sequence feed a 1-layer unidirectional LSTM to catch inter-frame inconsistency.', chips: ['ResNet-18 + 1-Layer LSTM', '256-D'] },
+  { title: 'Forensic branch', text: 'Signal-processing cues: SRM noise residuals (24-D), LBP texture (21-D), landmark motion (12-D), rPPG pulse (4-D) and 2 validity flags.', chips: ['SRM · LBP · rPPG', '63-D'] },
 ];
 
 const FAQ = [
   { q: 'What kinds of media can I analyze?', a: 'Video files only (MP4, AVI, MOV and MKV, up to 200 MB). The current pipeline is built around face crops sampled from video, and image analysis is not supported.' },
-  { q: 'How accurate is it?', a: 'No detector is perfect, and this is a research prototype. The Technology page shows the saved held-out evaluation exactly as measured, including the class imbalance of the test set. Treat every result as an estimate to be reviewed, not as proof.' },
+  { q: 'How accurate is it?', a: 'Evaluated across a balanced four-dataset test partition of 1,062 clips (459 real, 603 fake), the full 576-D hybrid model records 88.42% accuracy, 88.37% balanced accuracy, 94.62% ROC-AUC, and 88.24% macro-F1. The Technology page shows the complete confusion matrix, per-dataset breakdown, and 10-configuration ablation study. Treat every result as an estimate to be reviewed, not as proof.' },
   { q: 'What does “Uncertain” mean?', a: 'When the fake probability falls within a small margin around 0.50 (±0.05 by default), the model reports Uncertain instead of committing to a label. Those clips deserve manual review.' },
   { q: 'What if no face is visible in the video?', a: 'The pipeline is designed for footage containing a face. If MTCNN finds none, it falls back to the full frame, so results on such clips are less meaningful.' },
   { q: 'Are my uploads stored?', a: 'The server writes the upload to a temporary file only while it is analyzed, and deletes it when the request finishes. The analysis result is returned to your browser.' },
-  { q: 'Which datasets was it built with?', a: 'The configuration enables Celeb-DF v2 and the Google/Jigsaw Deep Fake Detection (DFD) dataset. Performance on content unlike that training data may differ.' },
+  { q: 'Which datasets was it built with?', a: 'The four-dataset pipeline uses Celeb-DF v2, Google/Jigsaw Deep Fake Detection (DFD), FaceForensics++ (c23), and GenVidBench (7,080 valid clips across identity-disjoint splits). Performance on content unlike that training data may differ.' },
 ];
 
 export default function Home() {
@@ -71,12 +71,12 @@ export default function Home() {
                 <div className="sch-label"><span>Feature branches</span><span>575-D</span></div>
                 <div>
                   <Branch name="Semantic" detail="EfficientNet-B0" dim="256-D" w={100} />
-                  <Branch name="Temporal" detail="ResNet-18 + LSTM" dim="256-D" w={100} />
-                  <Branch name="Forensic" detail="SRM · texture · landmarks · rPPG" dim="63-D" w={25} />
+                  <Branch name="Temporal" detail="ResNet-18 + 1-Layer LSTM" dim="256-D" w={100} />
+                  <Branch name="Forensic" detail="SRM · LBP · landmarks · rPPG" dim="63-D" w={25} />
                 </div>
               </div>
               <div className="sch-fuse">
-                <span>Fusion + Mahalanobis distance → RBF-SVM</span>
+                <span>Fusion + Ledoit-Wolf Mahalanobis → RBF-SVM</span>
                 <span className="mono">+1-D</span>
               </div>
               <div>
@@ -177,8 +177,15 @@ export default function Home() {
             <div><b>Distribution matching</b><span>Ledoit-Wolf Mahalanobis, +1-D → 576-D</span></div>
             <div><b>Classification</b><span>Scaler + RBF-SVM with an uncertainty margin</span></div>
           </div>
-          <div style={{ marginTop: 32 }}>
+          <div className="fusion-bar" style={{ marginTop: 14 }}>
+            <div><b>88.42% Accuracy</b><span>88.37% balanced accuracy (n = 1,062)</span></div>
+            <div><b>94.62% ROC-AUC</b><span>11.60% Equal Error Rate (EER)</span></div>
+            <div><b>88.24% Macro-F1</b><span>90.68% fake prec. · 85.59% real prec.</span></div>
+            <div><b>4 Datasets</b><span>Celeb-DF v2 · DFD · FF++ c23 · GenVidBench</span></div>
+          </div>
+          <div style={{ marginTop: 32, display: 'flex', gap: 24, flexWrap: 'wrap' }}>
             <Link to="/architecture" className="link-arrow">Explore the technology <Icon name="arrow" /></Link>
+            <Link to="/architecture#evaluation" className="link-arrow">View full evaluation report <Icon name="arrow" /></Link>
           </div>
         </div>
       </section>

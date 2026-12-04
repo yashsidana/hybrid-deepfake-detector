@@ -1,7 +1,7 @@
 # Dataset
 /data/
 
-# Saved models
+# Saved models (evaluation/ablation JSON reports and release checkpoints are tracked explicitly)
 /saved_models/
 
 # Trained fusion classifier (binary artifact, same treatment as saved_models/)
@@ -12,10 +12,17 @@ __pycache__/
 *.pyc
 .pytest_cache/
 
-# Environment variables (keep template committed)
+# Environment secrets & local virtualenvs / scratch media (keep template committed)
 .env
 .env.*
 !.env.example
+.venv/
+venv/
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.webm
 
 # Notebook checkpoints
 .ipynb_checkpoints/
@@ -26,5 +33,5 @@ __pycache__/
 # Local scratch artifacts
 scratch/
 
-# Frontend build tooling (dist/ IS kept committed for Python-only runtimes)
+# Frontend build tooling (dist/ IS kept committed for Python-only runtimes such as Render)
 /frontend/node_modules/

@@ -1,6 +1,4 @@
-import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { getMetrics } from '../api.js';
 import MetricsPanel from '../components/MetricsPanel.jsx';
 import Icon from '../components/Icon.jsx';
 
@@ -15,38 +13,28 @@ const INFERENCE = [
 
 const BRANCHES = [
   { name: 'Semantic branch', dim: '256-D', text: 'EfficientNet-B0 over a single 224×224 face crop. It projects 1280-D pooled features to a 256-D embedding and also produces its own real/fake logits, shown in results as the semantic manipulation probability.' },
-  { name: 'Temporal branch', dim: '256-D', text: 'ResNet-18 extracts per-frame features from 16 ordered face crops, and a single-layer LSTM models how they evolve. It captures inconsistency between frames that a single image cannot reveal.' },
+  { name: 'Temporal branch', dim: '256-D', text: 'ResNet-18 extracts 512-D per-frame features from 16 ordered face crops, and a 1-layer unidirectional LSTM models how they evolve into a 256-D embedding to catch inter-frame inconsistency.' },
   { name: 'Forensic branch', dim: '63-D', text: '24-D SRM residual statistics, 21-D LBP and texture statistics, 12-D facial landmark motion, 4-D rPPG pulse features and 2 availability flags. Cues that cannot be measured are flagged as unavailable rather than estimated.' },
 ];
 
 const RESEARCH = [
-  ['Dataset adapters', 'Standardized loaders for Celeb-DF v2, DFD and extensible benchmarks.'],
-  ['Identity-aware splits', 'Train, validation and test splits are grouped so the same identity does not leak across them.'],
-  ['Branch training', 'The semantic and temporal networks are trained separately; the forensic branch is deterministic.'],
-  ['Fusion training', 'The distribution matcher is fit on genuine training embeddings only, then the RBF-SVM is trained on fused features.'],
-  ['Evaluation and ablation', 'ROC-AUC, macro-F1, balanced accuracy and EER, with ablation and robustness scripts in the repository.'],
+  ['Dataset adapters', 'Standardized loaders for Celeb-DF v2, DFD, FaceForensics++ (c23) and GenVidBench.'],
+  ['Identity-aware splits', 'Union-find subject clustering and StratifiedGroupKFold group train (70%), validation (15%) and test (15%) splits with zero identity leakage.'],
+  ['Branch training', 'The semantic and temporal networks are trained separately with inverse-frequency class weights; the 63-D forensic branch is deterministic.'],
+  ['Fusion training', 'Ledoit-Wolf covariance shrinkage fits the genuine training distribution (+1-D → 576-D), then a class-balanced RBF-SVM is selected via 3-fold CV (C ∈ {0.1, 1, 10, 100}).'],
+  ['Evaluation and ablation', '10-configuration ablation, ROC-AUC, macro-F1, balanced accuracy, EER, LODO cross-dataset and FF++ compression sweeps.'],
 ];
 
 const LIMITS = [
   ['Video only.', 'There is no image detector. The pipeline needs a sequence of frames.'],
   ['Built around faces.', 'If MTCNN finds no face the system falls back to the full frame, which the models were not designed for.'],
-  ['Training-data dependence.', 'The models were trained on Celeb-DF v2 and DFD. New generators, codecs, compression levels or lighting conditions may behave differently.'],
-  ['Imbalanced evaluation.', 'The held-out test set contains far more fake than real clips, so accuracy alone overstates real-class performance. See the evaluation above.'],
-  ['Some cues can be unavailable.', 'Landmark motion and rPPG need a stable, well-lit face. When they cannot be measured they are excluded and flagged.'],
-  ['An estimate, not proof.', 'Outputs are probabilities. They should inform a human review, not stand alone as evidence.'],
+  ['Training-data dependence.', 'The models were trained on Celeb-DF v2, DFD, FaceForensics++ (c23), and GenVidBench. Unseen synthesis families or lighting conditions may behave differently.'],
+  ['Compression sensitivity.', 'High-frequency SRM residuals and rPPG cues attenuate under heavy H.264 compression (FF++ c23 to c40 drops ROC-AUC from 95.64% to 86.38%).'],
+  ['Some cues can be unavailable.', 'Landmark motion and rPPG need a stable, well-lit face (at least 1.5 s for pulse). When unavailable they are excluded and flagged.'],
+  ['An estimate, not proof.', 'Outputs are calibrated probabilities with an Uncertain band (±0.05 around 0.50). They should inform human review, not stand alone as evidence.'],
 ];
 
 export default function Architecture() {
-  const [metrics, setMetrics] = useState(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    getMetrics()
-      .then(setMetrics)
-      .catch(() => setMetrics({ ready: false, report: null, message: 'The evaluation report could not be loaded because the backend is unreachable.' }))
-      .finally(() => setLoading(false));
-  }, []);
-
   return (
     <>
       <section className="page-head">
@@ -145,12 +133,13 @@ export default function Architecture() {
 
             <section className="doc-section" id="evaluation">
               <span className="eyebrow">Evaluation</span>
-              <h2 className="h-section" style={{ margin: '12px 0 8px' }}>Measured on a held-out test set.</h2>
+              <h2 className="h-section" style={{ margin: '12px 0 8px' }}>Measured on the four-dataset held-out test set.</h2>
               <p className="prose" style={{ marginBottom: 24 }}>
-                These figures are read live from the saved evaluation report on the server. Nothing here is estimated or
-                hard-coded in the interface.
+                All evaluation metrics, confusion counts, per-dataset results, 10-configuration ablations, LODO
+                cross-dataset transfers, and compression robustness tables below are taken directly from our
+                End-Semester Capstone Evaluation Report (n = 1,062 test clips).
               </p>
-              <MetricsPanel metrics={metrics} loading={loading} />
+              <MetricsPanel />
             </section>
 
             <section className="doc-section" id="limitations">

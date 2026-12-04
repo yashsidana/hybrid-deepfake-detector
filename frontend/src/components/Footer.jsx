@@ -45,8 +45,8 @@ export default function Footer() {
           <div>
             <h4>Academic</h4>
             <ul>
-              <li>Capstone CPG No. 30</li>
-              <li>BE Third Year, CoE/CSE</li>
+              <li>Capstone CPG 2026-30</li>
+              <li>BE Fourth Year, CoE/CSE</li>
               <li>Thapar Institute of Engineering and Technology, Patiala</li>
             </ul>
           </div>

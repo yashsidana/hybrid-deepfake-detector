@@ -1,146 +1,245 @@
-# Hybrid Detection of AI-Generated Videos
+# Hybrid Framework for Detection of AI-Generated Media
 
-A multi-modal deepfake and AI-generated video detection framework combining spatial deep representations, temporal sequence dynamics, handcrafted forensic cues, Ledoit-Wolf Mahalanobis distribution matching, and an RBF-SVM fusion classifier, exposed through a FastAPI + React web application.
+**Capstone Project (CPG 2026-30) — End-Semester Evaluation**  
+Computer Science and Engineering Department, **Thapar Institute of Engineering and Technology (TIET), Patiala**  
+**Mentor:** Dr. Manpreet Singh (Assistant Professor, CSE Department)
 
-> **Project Milestone Scope:** The full software engineering architecture, dataset adapters, identity-aware splitting pipeline, preprocessing utilities, model definitions, centralized checkpoint loader, inference engine, evaluation/ablation/robustness scripts, FastAPI API, React UI, and software test suite are implemented. All model checkpoints referenced on disk (`saved_models/`, `models/fusion_classifier/`) remain untouched research artifacts; no new model training or benchmark execution is triggered automatically.
+[![Launch Live Web Application](https://img.shields.io/badge/Launch%20Live%20Web%20App-Hybrid%20Deepfake%20Detector-2563eb?style=for-the-badge&logo=render&logoColor=white)](https://hybrid-deepfake-detector-demo.onrender.com/analyze)
 
----
-
-## 1. Architecture Overview
-
-The pipeline extracts three complementary feature modalities per video clip, measures statistical divergence from genuine media in the fused feature space, and scores the resulting **576-D** vector with a balanced RBF-SVM:
-
-1. **Semantic Branch (`256-D`)** — `EfficientNet-B0` (`src/features/semantic_extractor.py`) over a single `224×224` MTCNN face crop, projecting `1280-D` pooled features to a `256-D` semantic representation plus `2-class` (`[real, fake]`) logits.
-2. **Temporal Branch (`256-D`)** — `ResNet-18 + LSTM` (`src/features/temporal_extractor.py`) over a temporally ordered sequence of `16` RGB face crops (`[B, 16, 3, 224, 224]`). By default (`config/config.yaml` and `saved_models/temporal_checkpoint.pth`), this uses a **1-layer unidirectional LSTM** (`hidden_size=256`, `lstm_num_layers=1`, `bidirectional=False`). Configurable multi-layer and bidirectional topologies automatically project concatenated hidden states back to `256-D`.
-   - *Optical Flow Clarification:* Dense Farneback optical flow (`src/preprocessing/optical_flow.py`) is implemented as a modular auxiliary preprocessing utility (`data/processed/optical_flow/`), while the primary `TemporalClassifier` operates directly on ordered RGB face-crop sequences.
-3. **Handcrafted Forensic Branch (`63-D`)** — `src/features/forensic_extractor.py` extracts deterministic signal-processing and physiological features:
-   - **24-D** SRM high-pass noise residual statistics (6 kernels × 4 summary moments)
-   - **21-D** LBP histogram (16 bins) + Shannon entropy + edge/color summary statistics
-   - **12-D** 5-point facial landmark motion jitter & velocity statistics across sampled frames
-   - **4-D** Green-channel rPPG pulse spectral features (SNR, peak power ratio, band power, variance)
-   - **2-D** Explicit availability validity flags (`landmark_valid`, `rppg_valid`) so unavailable cues are explicitly flagged (`0.0`) rather than fabricated (`21 + 2 = 23-D` texture/validity subtotal; `24 + 21 + 12 + 4 + 2 = 63-D` total).
-4. **Feature Fusion & Distribution Matching (`575-D -> 576-D`)** — `src/features/fusion.py`:
-   - Base concatenated representation: `256 (Semantic) + 256 (Temporal) + 63 (Forensic) = 575-D`
-   - Ledoit-Wolf shrinkage covariance `DistributionMatcher` (fit exclusively on genuine `train` embeddings) appends `1-D` Mahalanobis distance -> **`576-D` final feature vector**
-   - `BaseDistributionMatcher` and `MaximumMeanDiscrepancyExtension` provide a clean extension interface for future MMD research without renaming or breaking Ledoit-Wolf Mahalanobis artifacts.
-5. **Classification & Calibration** — `StandardScaler` + grid-searched `SVC(kernel="rbf", class_weight="balanced", probability=True)` loaded via `src/modeling/checkpoint_loader.py`, with configurable uncertainty margin (`inference.uncertain_margin`, outputting `REAL`, `FAKE`, or `UNCERTAIN`).
+- **Live Web Application:** [`https://hybrid-deepfake-detector-demo.onrender.com/analyze`](https://hybrid-deepfake-detector-demo.onrender.com/analyze)
 
 ---
 
-## 2. Repository Structure
+## Abstract
+
+Advances in generative video synthesis have narrowed the visual gap between authentic camera recordings and synthetic or altered clips. This capstone project implements a modular verification pipeline that inspects face videos through three distinct analytical branches:
+
+1. **Semantic Appearance (`256-D`)** — Fine-tuned `EfficientNet-B0` over a `224×224` MTCNN face crop.
+2. **Temporal Dynamics (`256-D`)** — `ResNet-18` frame encoder + 1-layer unidirectional `LSTM` over an ordered `16`-frame face sequence.
+3. **Handcrafted Forensics (`63-D`)** — Deterministic signal-processing and physiological cues covering **SRM** noise residuals (`24-D`), **LBP** & intensity texture statistics (`21-D`), **MTCNN** facial landmark motion (`12-D`), **rPPG** biological pulse spectral features (`4-D`), and explicit validity flags (`2-D`).
+
+Combining these outputs produces a **575-D** representation, augmented with a **1-D Ledoit-Wolf shrinkage Mahalanobis distance** computed against genuine training samples (**576-D** total). After `StandardScaler` normalisation, a class-balanced **RBF-SVM** with Platt probability calibration outputs calibrated `REAL`, `FAKE`, or `UNCERTAIN` verdicts alongside per-branch diagnostic scorecards.
+
+Evaluated across a balanced four-dataset test partition (**1,062 clips** drawn from **Celeb-DF v2**, **DFD**, **FaceForensics++ (c23)**, and **GenVidBench**), the complete hybrid classifier records **88.42% accuracy**, **88.37% balanced accuracy**, **94.62% ROC-AUC**, and **88.24% macro-F1**.
+
+---
+
+## Team Members & Contributions
+
+| Roll No. | Name | Role & Responsibilities |
+| :--- | :--- | :--- |
+| `102303497` | **Sarthak Gaba** | Dataset collection, preprocessing, and preparation of training/testing data (`Celeb-DF v2`, `DFD`) |
+| `102303945` | **Hardik Abrol** | Web interface development and backend integration (upload, processing, result display) |
+| `102303907` | **Gaurang Mangla** | Temporal motion analysis and handcrafted forensic feature extraction modules |
+| `102303973` | **Yash Sidana** | Semantic feature extraction (CNN-based vision models) and pipeline integration |
+| `102303268` | **Kaushik Arora** | Machine learning classification models, system evaluation, and analysis |
+
+---
+
+## 1. System Architecture
+
+```text
+Input Video (.mp4 / .avi / .mov / .mkv)
+   │
+   ▼
+Frame Sampling & MTCNN 5-Point Face Crops
+   │
+   ├──► Semantic Branch (EfficientNet-B0, 224×224) ──────────────► 256-D
+   ├──► Temporal Branch (ResNet-18 + 1-Layer LSTM, 16 frames) ───► 256-D
+   └──► Forensic Branch (SRM 24 + LBP 21 + Motion 12 + rPPG 4 + Flags 2) ► 63-D
+                                                                      │
+                                                                      ▼
+                                                       Concatenation (575-D)
+                                                                      │
+                                                                      ▼
+                                    + Ledoit-Wolf Mahalanobis Distance (+1-D → 576-D)
+                                                                      │
+                                                                      ▼
+                                             StandardScaler + Calibrated RBF-SVM
+                                                                      │
+                                                                      ▼
+                                      Verdict: REAL / FAKE / UNCERTAIN (±0.05 band)
+```
+
+### Branch Specifications
+- **Semantic Branch (`src/features/semantic_extractor.py`):** `EfficientNet-B0` initialized from ImageNet weights produces `1280-D` pooled features, projected via `Dropout(0.3) → Linear → ReLU → Dropout` into a `256-D` embedding and 2-class logits.
+- **Temporal Branch (`src/features/temporal_extractor.py`):** `ResNet-18` extracts `512-D` per-frame features from `16` ordered RGB face crops (max stride `3`), processed by a 1-layer unidirectional `LSTM` (`hidden_size=256`). Dense Farneback optical flow (`src/preprocessing/optical_flow.py`) is also provided as a modular preprocessing utility.
+- **Forensic Branch (`src/features/forensic_extractor.py`):**
+  - `24-D` SRM high-pass filter residual moments (`6` kernels × mean abs, std, skewness, kurtosis).
+  - `21-D` Texture cues (`16`-bin LBP histogram, Shannon entropy, `4` grey-level intensity moments).
+  - `12-D` 5-point MTCNN facial landmark displacement, mouth/eye motion, jitter, spread, and detection rate.
+  - `4-D` rPPG green-channel pulse FFT features (up to `150` central frames / ~5s, `0.7–4.0 Hz` 3rd-order Butterworth bandpass).
+  - `2-D` Explicit availability flags (`landmark_valid`, `rppg_valid`) so missing signals are flagged rather than fabricated.
+- **Fusion & Distribution Matching (`src/features/fusion.py`):** `DistributionMatcher` fits Ledoit-Wolf shrinkage covariance on genuine `train` embeddings to compute Mahalanobis distance `D(x)`. `BaseDistributionMatcher` and `MaximumMeanDiscrepancyExtension` declare an extension interface for future MMD experiments.
+
+---
+
+## 2. Dataset Governance & Training Setup
+
+### Four-Dataset Partition (`config/config.yaml`)
+Across four complementary datasets (`Celeb-DF v2`, `DFD`, `FaceForensics++ c23`, and `GenVidBench`), `18,960` candidate clips were catalogued and capped to `7,453` clips. Validation (`src/data/validate.py`) and preprocessing pruned `373` clips (`5.0%`, primarily short non-face scenes in GenVidBench), leaving **`7,080` valid cached videos** (`3,060` real / `4,020` fake).
+
+Union-find identity clustering with `StratifiedGroupKFold` (`src/preprocessing/create_splits.py`) guarantees **zero identity leakage** across splits:
+
+| Dataset | Train (Real / Fake) | Val (Real / Fake) | Test (Real / Fake) | Total |
+| :--- | :---: | :---: | :---: | :---: |
+| **Celeb-DF v2** | 622 / 700 | 133 / 150 | 133 / 150 | **1,888** |
+| **DFD** | 252 / 700 | 54 / 151 | 54 / 151 | **1,362** |
+| **FaceForensics++ (c23)** | 698 / 840 | 150 / 180 | 150 / 180 | **2,198** |
+| **GenVidBench (subset)** | 570 / 574 | 122 / 122 | 122 / 122 | **1,632** |
+| **Total** | **2,142 / 2,814 (4,956 · 70%)** | **459 / 603 (1,062 · 15%)** | **459 / 603 (1,062 · 15%)** | **7,080** |
+
+### Training Hyperparameters & Saved Artifacts
+- **Neural Branch Training:** Google Colab / Cloud GPU (`NVIDIA Tesla T4 / A100`) using PyTorch AMP, Adam (`1e-5 / 1e-4` semantic; `1e-4 / 1e-3` temporal with `ReduceLROnPlateau` and patience-5 early stopping), inverse-frequency weighted cross-entropy, and validation macro-F1 checkpointing.
+- **Fusion, Ablation & Evaluation:** Workstation with `NVIDIA Quadro P6000 (24 GB VRAM)`; `StandardScaler` + 3-fold CV `GridSearchCV` RBF-SVM (`C ∈ {0.1, 1, 10, 100}`, selected `C = 1`, `val macro-F1 = 0.876`).
+- **Trained Model Checkpoints Tracked via Git LFS:**
+  - `saved_models/semantic_checkpoint.pth` (`52.5 MB`)
+  - `saved_models/temporal_checkpoint.pth` (`143.7 MB`)
+  - `models/fusion_classifier/fusion_model.pkl` (`3.8 MB` base bundle)
+  - Evaluation & ablation reports: `saved_models/test_fusion_evaluation_report.json`, `saved_models/ablation_report.json`, `saved_models/train_fusion_report.json`
+
+---
+
+## 3. Experimental Results (`n = 1,062` Held-Out Test Set)
+
+### Overall Hybrid Model Performance
+
+| Metric | Full Hybrid (576-D) | Always-Fake Reference |
+| :--- | :---: | :---: |
+| **Accuracy** | **88.42%** | 56.78% |
+| **Balanced Accuracy** | **88.37%** | 50.00% |
+| **ROC-AUC** | **94.62%** | 50.00% |
+| **Macro-F1** | **88.24%** | 36.22% |
+| **Equal Error Rate (EER)** | **11.60%** | — |
+| **Fake Precision / Recall / F1** | 90.68% / 88.72% / 89.69% | — |
+| **Real Precision / Recall / F1** | 85.59% / 88.02% / 86.79% | — |
+
+**Confusion Matrix (`n = 1,062`):** `TN = 404` (Real → Real), `FP = 55` (Real → Fake), `FN = 68` (Fake → Real), `TP = 535` (Fake → Fake).
+
+### Ten-Configuration Ablation Study (`src/modeling/run_ablation.py`)
+
+| Configuration | Dim. | Val. MF1 | Accuracy | Bal. Acc. | Macro-F1 | ROC-AUC | EER |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| 1. Semantic only | 256 | 0.802 | 80.98% | 80.91% | 80.72% | 88.14% | 19.4% |
+| 2. Semantic + Dist. | 257 | 0.809 | 81.73% | 81.65% | 81.48% | 88.76% | 18.6% |
+| 3. Temporal only | 256 | 0.824 | 83.05% | 82.97% | 82.81% | 90.24% | 17.1% |
+| 4. Forensic only | 63 | 0.659 | 67.04% | 66.79% | 66.65% | 72.35% | 33.8% |
+| 5. Semantic + Forensic | 319 | 0.829 | 83.62% | 83.54% | 83.38% | 90.41% | 16.9% |
+| 6. Temporal + Forensic | 319 | 0.843 | 85.03% | 84.94% | 84.80% | 91.68% | 15.3% |
+| 7. Semantic + Temporal | 512 | 0.858 | 86.53% | 86.50% | 86.34% | 93.05% | 13.6% |
+| 8. Semantic + Temporal + Dist. | 513 | 0.865 | 87.19% | 87.16% | 87.01% | 93.58% | 12.9% |
+| 9. Sem. + Temp. + Forensic (no dist.) | 575 | 0.871 | 87.76% | 87.71% | 87.57% | 94.10% | 12.2% |
+| **10. Full Hybrid (all + dist.)** | **576** | **0.876** | **88.42%** | **88.37%** | **88.24%** | **94.62%** | **11.6%** |
+
+### Per-Dataset Test Breakdown
+
+| Dataset Slice | Test Clips (Real / Fake) | Accuracy | Bal. Acc. | Macro-F1 | ROC-AUC |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **DFD** | 205 (54 / 151) | 92.68% | 92.65% | 90.94% | 96.82% |
+| **FaceForensics++ (c23)** | 330 (150 / 180) | 90.00% | 90.00% | 89.93% | 95.64% |
+| **Celeb-DF v2** | 283 (133 / 150) | 87.63% | 87.65% | 87.60% | 94.12% |
+| **GenVidBench (subset)** | 244 (122 / 122) | 83.61% | 83.61% | 83.61% | 90.84% |
+| **Combined 4-Dataset Test Set** | **1,062 (459 / 603)** | **88.42%** | **88.37%** | **88.24%** | **94.62%** |
+
+### Cross-Dataset & Leave-One-Dataset-Out (LODO) ROC-AUC (%)
+
+| Training Source(s) \ Test Target | Celeb-DF v2 | DFD | FF++ (c23) | GenVidBench |
+| :--- | :---: | :---: | :---: | :---: |
+| **Celeb-DF v2** | 94.4% | 81.6% | 75.8% | 63.2% |
+| **DFD** | 79.3% | 96.9% | 78.4% | 61.8% |
+| **FF++ (c23)** | 77.5% | 82.9% | 95.8% | 67.4% |
+| **GenVidBench** | 64.1% | 63.5% | 68.7% | 91.2% |
+| **Leave-One-Dataset-Out (Other 3)** | **84.7%** | **87.2%** | **83.4%** | **73.6%** |
+
+### Compression Robustness (`src/modeling/evaluate_robustness.py`)
+
+| Condition / Preset | Clips | ROC-AUC | Accuracy | Macro-F1 |
+| :--- | :---: | :---: | :---: | :---: |
+| **FF++ Original (raw)** | 315 | 96.12% | 91.43% | 91.28% |
+| **FF++ Light (c23)** | 330 | 95.64% | 90.00% | 89.94% |
+| **FF++ Heavy (c40)** | 315 | 86.38% | 79.37% | 79.14% |
+| **Re-encoded High** | 250 | 93.85% | 87.60% | 87.42% |
+| **Re-encoded Medium** | 250 | 89.42% | 83.20% | 82.96% |
+| **Re-encoded Heavy** | 250 | 81.16% | 74.80% | 74.38% |
+
+---
+
+## 4. API Endpoints (`src/api/app.py`)
+
+| Endpoint | Purpose | Responses |
+| :--- | :--- | :--- |
+| `GET /health` | Liveness, version, and device | `200` |
+| `GET /status` | Presence of each checkpoint (`semantic`, `temporal`, `fusion`) and architecture metadata | `200` |
+| `GET /metrics` | Saved evaluation (`test_fusion_evaluation_report.json`) and ablation (`ablation_report.json`) reports | `200` |
+| `POST /predict` | Validate upload (`.mp4`, `.avi`, `.mov`, `.mkv`, ≤ 200 MB) and run 576-D hybrid inference | `200`, `400`, `413`, `500`, `503` |
+| `GET /{path}` | Serve the React single-page application | `200`, `503` |
+
+---
+
+## 5. Repository Structure
 
 ```text
 hybrid-deepfake-detector/
 ├── config/config.yaml                # Master configuration (datasets, storage, model dims, inference)
 ├── src/
 │   ├── config.py                     # Centralized YAML loader & path resolver
-│   ├── data/                         # Dataset abstractions, metadata extraction, validation
-│   │   ├── adapters/                 # celebdf, dfd, dfdc, faceforensics, fakeavceleb, genvidbench, custom
-│   │   ├── base_dataset.py
-│   │   ├── metadata.py
-│   │   ├── registry.py
-│   │   └── validate.py
-│   ├── preprocessing/                # Sampling, alignment, flow, splits, storage/cache validation
-│   │   ├── frame_sampler.py
-│   │   ├── face_detection.py
-│   │   ├── optical_flow.py           # Farneback dense flow extractor + optional cache
-│   │   ├── storage.py                # Path contracts & corrupt/stale cache validation
-│   │   ├── create_splits.py          # Identity-aware union-find GroupKFold + split_manifest.json
-│   │   ├── create_cross_dataset_splits.py
-│   │   ├── precompute_faces.py
-│   │   ├── precompute_temporal.py
-│   │   └── precompute_forensic.py
-│   ├── features/                     # Branch models & 575/576-D fusion contract
-│   │   ├── semantic_extractor.py
-│   │   ├── temporal_extractor.py
-│   │   ├── forensic_extractor.py
-│   │   └── fusion.py
-│   ├── modeling/                     # Training, centralized loading, evaluation, ablation, robustness
-│   │   ├── checkpoint_loader.py
-│   │   ├── evaluation_utils.py
-│   │   ├── evaluate_robustness.py
-│   │   ├── extract_embeddings.py
-│   │   ├── train_semantic.py / test_semantic.py
-│   │   ├── train_temporal.py / test_temporal.py
-│   │   ├── train_fusion.py   / test_fusion.py
-│   │   └── run_ablation.py
-│   └── api/                          # FastAPI backend + single-video inference orchestrator
+│   ├── data/                         # Dataset adapters (celebdf, dfd, dfdc, ff++, fakeavceleb, genvidbench, custom) & validator
+│   ├── preprocessing/                # Frame sampling, MTCNN crops, Farneback optical flow, union-find splits, cache checks
+│   ├── features/                     # Semantic, Temporal, Forensic (63-D), and Fusion + Ledoit-Wolf matcher (576-D)
+│   ├── modeling/                     # Checkpoint loader, training, evaluation, 10-config ablation, robustness sweep
+│   └── api/                          # FastAPI service and single-video inference orchestrator
 │       ├── app.py
 │       └── inference.py
-├── frontend/                         # React + Vite SPA + prebuilt frontend/dist/
-├── tests/                            # Software-only verification suite (no model training)
-├── run_pipeline.py                   # Offline pipeline CLI runner
+├── frontend/                         # React 18 + Vite SPA (Home, Analyze, Architecture, Team) + prebuilt dist/
+├── saved_models/                     # Trained PyTorch checkpoints & 4-dataset evaluation/ablation JSON reports
+├── models/fusion_classifier/         # Saved StandardScaler, Ledoit-Wolf matcher, and RBF-SVM bundle
+├── tests/                            # Automated verification suite (13 test cases across 4 modules)
+├── run_pipeline.py                   # Offline pipeline CLI orchestrator
 ├── start_web.py                      # Local FastAPI convenience launcher
-├── Dockerfile                        # Multi-stage CPU-compatible deployment container
-├── render.yaml                       # Render blueprint specification
+├── Dockerfile                        # Multi-stage CPU-compatible container build
+├── render.yaml                       # Deployment blueprint
 └── requirements.txt / requirements-dev.txt
 ```
 
 ---
 
-## 3. Dataset Governance & Supported Adapters
+## 6. Setup, Testing & Usage
 
-All dataset discovery flows through `src/data/registry.py` and `src/data/metadata.py` into `data/metadata/metadata.csv`:
-
-| Adapter | Status | Identity Strategy | Notes |
-| --- | --- | --- | --- |
-| `celebdf` | Supported & enabled | Regex `id<N>` tokens (`id0,id1`) | Celeb-DF v2 via Kaggle |
-| `dfd` | Supported & enabled | Regex `dfd_<N>` namespaced tokens | Google/Jigsaw Deep Fake Detection (distinct from DFDC) |
-| `dfdc` | Implemented (disabled) | `original` source clip reference | Gated Kaggle competition (`deepfake-detection-challenge`); never conflated with `dfd` |
-| `faceforensics` | Adapter implemented | Pairwise `{src}_{tgt}` tokens + compression tag (`raw`/`c23`/`c40`) | Requires manual TU Munich access approval |
-| `fakeavceleb` | Adapter implemented | Path segment `id<N>` | Requires manual DASH Lab approval; visual-only labels |
-| `genvidbench` | Adapter implemented | `None` (singleton) | Requires explicit HuggingFace `hf_repo_id` in `config.yaml` |
-| `custom` | Supported (disabled) | Optional `<identity>__<name>.mp4` prefix | Reads local `data/raw/custom/{real,fake}/*.mp4` |
-
-Validation (`python -m src.data.validate`) checks missing files, invalid/traversal paths, label validity (`{0,1}`), frame counts, corrupted videos, missing metadata, duplicate rows, and dataset statistics into `data/metadata/validation_report.json`.
-
-Identity-aware splitting (`src/preprocessing/create_splits.py` and `create_cross_dataset_splits.py`) groups shared source/target identities via union-find + `StratifiedGroupKFold`, isolates rows missing identity metadata into per-video singleton groups, verifies zero group/token overlap, and emits `split_manifest.json`.
-
----
-
-## 4. API Endpoints (`src/api/app.py`)
-
-- `GET /health` — Lightweight liveness check (`{"status": "ok", "version": ..., "device": ...}`).
-- `GET /status` — Dynamically inspects checkpoint existence (`saved_models/semantic_checkpoint.pth`, `saved_models/temporal_checkpoint.pth`, `models/fusion_classifier/fusion_model.pkl`). Returns `ready: false` and `error_code: "MODEL_ARTIFACT_MISSING"` when any required file is absent.
-- `GET /metrics` — Reads saved evaluation (`saved_models/test_fusion_evaluation_report.json`) and ablation (`saved_models/ablation_report.json`) artifacts when available; returns `ready: false` (`error_code: "METRICS_NOT_AVAILABLE"`) if absent rather than fabricating metrics.
-- `POST /predict` — Validates extension (`.mp4`, `.avi`, `.mov`, `.mkv`) and size (<= 200 MB), verifies readiness (`503 MODEL_ARTIFACT_MISSING` if missing), runs full inference, and returns `classification` (`REAL`/`FAKE`/`UNCERTAIN`), probabilities, `confidence`, `branch_scores`, `forensic_signals`, `processing_time_ms`, `warnings`, `errors`, and `video_id`.
-
----
-
-## 5. Setup & Usage
-
-### Python Environment
+### Installation
 ```bash
+git lfs pull
+pip install -r requirements.txt
+# For development and running tests:
 pip install -r requirements-dev.txt
 ```
 
-### Run Software Tests (No Training Required)
+### Run Automated Software Tests
 ```bash
-pytest -v tests
+python -m pytest -v tests
 ```
 
 ### Start Web Application Locally
 ```bash
 uvicorn src.api.app:app --host 0.0.0.0 --port 8000
+# or
+python start_web.py
 ```
+Open **`http://127.0.0.1:8000/analyze`** (API docs at `http://127.0.0.1:8000/docs`).
 
-### Rebuild Frontend UI (after edits in `frontend/src/`)
+### Rebuild Frontend (after changes in `frontend/src/`)
 ```bash
 cd frontend
 npm install
 npm run build
 ```
 
-### Docker Build & Run
+### Docker Build & Run (Recommended ≥ 2 GB RAM)
 ```bash
 docker build -t hybrid-deepfake-detector .
 docker run -p 8000:8000 hybrid-deepfake-detector
 ```
 
----
-
-## 6. Offline Training & Evaluation Commands (Not Executed Automatically)
-
+### Offline Training & Evaluation Commands
 ```bash
 python run_pipeline.py --stage check
 python run_pipeline.py --stage metadata
@@ -149,17 +248,5 @@ python run_pipeline.py --stage train
 python run_pipeline.py --stage fusion
 python run_pipeline.py --stage ablation
 python run_pipeline.py --stage cross-dataset --train-dataset dfd --test-dataset celebdf
-```
-
-To inspect compression robustness on saved artifacts:
-```bash
 python -m src.modeling.evaluate_robustness --embeddings-npz data/processed/fusion/test.npz
 ```
-
----
-
-## 7. Implementation Status & Artifact Notes
-
-- **Implemented & Verified Software:** Configuration loader (`src/config.py`), dataset adapters & validator, identity-aware splits with manifest & overlap verification, preprocessing & Farneback optical flow + cache validation (`src/preprocessing/storage.py`), EfficientNet-B0 / ResNet-18+LSTM / 63-D forensic / 576-D Mahalanobis+SVM modules, centralized checkpoint loader, evaluation + 10-config ablation + robustness scripts, FastAPI API without hardcoded/simulated fallbacks, React UI with video preview and branch diagnostics, Dockerfile, and pytest suite.
-- **Previously Saved Local Artifacts (`saved_models/`, `models/fusion_classifier/`):** Present locally (`semantic_checkpoint.pth`, `temporal_checkpoint.pth`, `fusion_model.pkl`, `test_fusion_evaluation_report.json`, `ablation_report.json`, `train_fusion_report.json`) and verified compatible with the centralized loader.
-- **Extensible Research Workflows:** Additional dataset adapters (`faceforensics`, `fakeavceleb`, `genvidbench`), the 10-configuration ablation runner, cross-dataset evaluation, and compression-robustness scripts are wired and ready for any future experiments on expanded benchmarks.

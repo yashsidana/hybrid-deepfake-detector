@@ -1,9 +1,9 @@
 import { useRef, useState } from 'react';
 import Icon from './Icon.jsx';
 
-export const ACCEPT = '.mp4,.avi,.mov,.mkv';
+export const ACCEPT = '.mp4,.avi,.mov,.mkv,.webm';
 
-export default function Dropzone({ onFile, disabled }) {
+export default function Dropzone({ onFile, disabled, maxMb = 100 }) {
   const inputRef = useRef(null);
   const [over, setOver] = useState(false);
 
@@ -23,7 +23,7 @@ export default function Dropzone({ onFile, disabled }) {
       >
         <span className="icon-box"><Icon name="upload" /></span>
         <strong>Drag and drop a video here</strong>
-        <small id="dz-help">MP4, AVI, MOV or MKV · up to 200 MB · one file at a time</small>
+        <small id="dz-help">MP4, AVI, MOV, MKV or WEBM · up to {maxMb} MB · one file at a time</small>
         <span className="btn btn-secondary">Browse files</span>
       </button>
       <input

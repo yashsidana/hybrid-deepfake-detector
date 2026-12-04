@@ -1,73 +1,74 @@
-import { NavLink } from 'react-router-dom';
-import { motion } from 'framer-motion';
+import { useEffect, useState } from 'react';
+import { Link, NavLink, useLocation } from 'react-router-dom';
+import Icon, { Logo } from './Icon.jsx';
 
 const LINKS = [
-  { to: '/', label: 'Home' },
-  { to: '/analyze', label: 'Analyze' },
-  { to: '/architecture', label: 'Architecture' },
+  { to: '/', label: 'Home', end: true },
+  { to: '/architecture', label: 'Technology' },
+  { to: '/#how-it-works', label: 'How It Works', hash: true },
+  { to: '/analyze', label: 'Detect Media' },
   { to: '/team', label: 'Team' },
 ];
 
 export default function Navbar() {
-  return (
-    <motion.header
-      initial={{ y: -24, opacity: 0 }}
-      animate={{ y: 0, opacity: 1 }}
-      transition={{ duration: 0.5, ease: 'easeOut' }}
-      style={{
-        position: 'sticky',
-        top: 0,
-        zIndex: 20,
-        backdropFilter: 'blur(14px)',
-        background: 'rgba(11, 14, 23, 0.7)',
-        borderBottom: '1px solid var(--border)',
-      }}
-    >
-      <nav
-        style={{
-          maxWidth: 980,
-          margin: '0 auto',
-          padding: '16px 24px',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-        }}
-      >
-        <NavLink to="/" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span
-            style={{
-              width: 30,
-              height: 30,
-              borderRadius: 9,
-              background: 'linear-gradient(135deg, var(--accent), var(--accent-2))',
-              display: 'inline-block',
-            }}
-          />
-          <strong style={{ fontSize: '1.02rem' }}>Hybrid Deepfake Detector</strong>
-        </NavLink>
+  const [open, setOpen] = useState(false);
+  const location = useLocation();
 
-        <div style={{ display: 'flex', gap: 4 }}>
-          {LINKS.map((link) => (
-            <NavLink
-              key={link.to}
-              to={link.to}
-              end={link.to === '/'}
-              style={({ isActive }) => ({
-                position: 'relative',
-                padding: '8px 14px',
-                borderRadius: 999,
-                fontSize: '0.92rem',
-                fontWeight: 600,
-                color: isActive ? 'var(--text)' : 'var(--text-dim)',
-                background: isActive ? 'rgba(255,255,255,0.06)' : 'transparent',
-                transition: 'color .15s, background .15s',
-              })}
-            >
-              {link.label}
-            </NavLink>
-          ))}
+  useEffect(() => setOpen(false), [location.pathname, location.hash]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e) => e.key === 'Escape' && setOpen(false);
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open]);
+
+  return (
+    <header className="nav">
+      <div className="container nav-inner">
+        <Link to="/" className="brand" aria-label="Hybrid Deepfake Detector — home">
+          <Logo />
+          <span>Hybrid Deepfake Detector</span>
+        </Link>
+
+        <nav aria-label="Primary" id="primary-nav" className={`nav-links${open ? ' open' : ''}`}>
+          {LINKS.map((l) =>
+            l.hash ? (
+              <Link key={l.to} to={l.to} className="nav-link">
+                {l.label}
+              </Link>
+            ) : (
+              <NavLink
+                key={l.to}
+                to={l.to}
+                end={l.end}
+                className={({ isActive }) => `nav-link${isActive && !(l.end && location.hash) ? ' active' : ''}`}
+              >
+                {l.label}
+              </NavLink>
+            )
+          )}
+          <Link to="/analyze" className="btn btn-primary nav-cta-mobile">
+            Analyze Media
+          </Link>
+        </nav>
+
+        <div className="nav-actions">
+          <Link to="/analyze" className="btn btn-primary nav-cta-desktop">
+            Analyze Media
+          </Link>
+          <button
+            type="button"
+            className="nav-toggle"
+            aria-label={open ? 'Close menu' : 'Open menu'}
+            aria-expanded={open}
+            aria-controls="primary-nav"
+            onClick={() => setOpen((v) => !v)}
+          >
+            <Icon name={open ? 'x' : 'menu'} />
+          </button>
         </div>
-      </nav>
-    </motion.header>
+      </div>
+    </header>
   );
 }

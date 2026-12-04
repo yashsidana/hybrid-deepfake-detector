@@ -1,89 +1,56 @@
-import { motion } from 'framer-motion';
+import Icon from './Icon.jsx';
 
 const STAGE_LABELS = {
   semantic: 'Semantic branch (EfficientNet-B0)',
   temporal: 'Temporal branch (ResNet-18 + LSTM)',
-  fusion: 'Fusion + Mahalanobis + SVM',
+  fusion: 'Fusion, Mahalanobis + RBF-SVM',
 };
 
-export default function PipelineStatus({ status, loading }) {
-  const stages = status?.stages || { semantic: false, temporal: false, fusion: false };
+export default function PipelineStatus({ status, loading, onRetry }) {
+  const stages = status?.stages || {};
   const ready = !!status?.ready;
+  const unreachable = !loading && !status?.stages;
+
+  const badge = loading
+    ? { cls: '', text: 'Checking…' }
+    : ready
+      ? { cls: 'badge-real', text: 'Ready' }
+      : { cls: 'badge-warn', text: unreachable ? 'Unreachable' : 'Unavailable' };
 
   return (
-    <div className="glass" style={{ padding: '22px 24px' }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <h3 style={{ margin: 0, fontSize: '1rem' }}>Pipeline status</h3>
-        <span
-          className="pill"
-          style={{
-            color: loading ? 'var(--text-dim)' : ready ? 'var(--real)' : 'var(--pending)',
-            borderColor: loading ? 'var(--border)' : ready ? 'var(--real)' : 'var(--pending)',
-          }}
-        >
-          <Dot color={loading ? 'var(--text-dimmer)' : ready ? 'var(--real)' : 'var(--pending)'} pulse={!loading && !ready} />
-          {loading ? 'Checking…' : ready ? 'Model ready' : 'Artifacts missing'}
+    <section className="panel" aria-labelledby="status-h">
+      <div className="panel-head">
+        <h3 id="status-h">Service status</h3>
+        <span className={`badge ${badge.cls}`} role="status">
+          <span className="dot" />
+          {badge.text}
         </span>
       </div>
-
-      <ul style={{ listStyle: 'none', margin: '18px 0 0', padding: 0 }}>
-        {Object.entries(STAGE_LABELS).map(([key, label], i) => {
-          const isReady = !!stages[key];
-          return (
-            <motion.li
-              key={key}
-              initial={{ opacity: 0, x: -8 }}
-              animate={{ opacity: 1, x: 0 }}
-              transition={{ delay: i * 0.08 }}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 10,
-                padding: '8px 0',
-                fontSize: '0.92rem',
-                color: 'var(--text)',
-              }}
-            >
-              <Dot color={isReady ? 'var(--real)' : 'var(--pending)'} pulse={!isReady} />
-              {label}
-            </motion.li>
-          );
-        })}
-      </ul>
-
-      <p style={{ margin: '14px 0 0', fontSize: '0.83rem', color: 'var(--text-dimmer)', lineHeight: 1.5 }}>
-        {status?.message ||
-          (ready
-            ? 'All checkpoints loaded — predictions run against saved research artifacts.'
-            : 'Required model artifact file(s) not found at the configured paths.')}
-      </p>
-    </div>
-  );
-}
-
-function Dot({ color, pulse }) {
-  return (
-    <span style={{ position: 'relative', width: 9, height: 9, flex: 'none' }}>
-      <span
-        style={{
-          position: 'absolute',
-          inset: 0,
-          borderRadius: '50%',
-          background: color,
-        }}
-      />
-      {pulse && (
-        <motion.span
-          animate={{ scale: [1, 2.2], opacity: [0.6, 0] }}
-          transition={{ duration: 1.6, repeat: Infinity, ease: 'easeOut' }}
-          style={{
-            position: 'absolute',
-            inset: 0,
-            borderRadius: '50%',
-            background: color,
-          }}
-        />
-      )}
-    </span>
+      <div className="panel-body">
+        {!unreachable && (
+          <ul className="status-list">
+            {Object.entries(STAGE_LABELS).map(([key, label]) => (
+              <li key={key}>
+                <span className={`status-dot ${loading ? '' : stages[key] ? 'ok' : 'bad'}`} />
+                {label}
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="muted" style={{ fontSize: 13.5, marginTop: unreachable ? 0 : 14 }}>
+          {loading
+            ? 'Contacting the inference service…'
+            : status?.message ||
+              (ready
+                ? 'All model artifacts are loaded. Analysis is available.'
+                : 'Required model artifacts were not found by the server.')}
+        </p>
+        {!loading && !ready && onRetry && (
+          <button type="button" className="btn btn-secondary" style={{ marginTop: 14, height: 34 }} onClick={onRetry}>
+            <Icon name="refresh" /> Check again
+          </button>
+        )}
+      </div>
+    </section>
   );
 }

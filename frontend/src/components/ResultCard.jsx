@@ -1,118 +1,99 @@
-import { motion, AnimatePresence } from 'framer-motion';
+import Icon from './Icon.jsx';
 
-export default function ResultCard({ result }) {
+const STATES = {
+  REAL: { cls: 'result-real', title: 'Likely authentic' },
+  FAKE: { cls: 'result-fake', title: 'Likely manipulated' },
+  UNCERTAIN: { cls: 'result-uncertain', title: 'Inconclusive' },
+};
+
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const pct = (v) => (num(v) === null ? '—' : `${Math.round(v * 1000) / 10}%`);
+const val = (v) => (num(v) === null ? '—' : String(v));
+
+export default function ResultCard({ result, file, previewUrl, onReset }) {
   if (!result) return null;
 
-  const cls = (result.classification || result.prediction || 'real').toUpperCase();
-  const isFake = cls === 'FAKE';
-  const isUncertain = cls === 'UNCERTAIN';
-  const accentColor = isFake ? 'var(--fake)' : isUncertain ? 'var(--pending)' : 'var(--real)';
-  const borderBg = isFake
-    ? 'rgba(251,113,133,0.4)'
-    : isUncertain
-      ? 'rgba(251,191,36,0.45)'
-      : 'rgba(52,211,153,0.4)';
-  const cardBg = isFake
-    ? 'linear-gradient(180deg, rgba(251,113,133,0.08), var(--bg-elev))'
-    : isUncertain
-      ? 'linear-gradient(180deg, rgba(251,191,36,0.08), var(--bg-elev))'
-      : 'linear-gradient(180deg, rgba(52,211,153,0.08), var(--bg-elev))';
+  const cls = String(result.classification || result.prediction || '').toUpperCase();
+  const state = STATES[cls] || STATES.UNCERTAIN;
+  const known = !!STATES[cls];
 
-  const branchScores = result.branch_scores || {};
+  const branches = result.branch_scores || {};
   const forensic = result.forensic_signals || {};
   const meta = result.metadata || {};
   const warnings = Array.isArray(result.warnings) ? result.warnings : [];
+  const reasons = Array.isArray(result.reasons) ? result.reasons : [];
+  const time = result.processing_time_ms ?? meta.inference_time_ms;
 
   return (
-    <AnimatePresence>
-      <motion.div
-        initial={{ opacity: 0, y: 16, scale: 0.98 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        exit={{ opacity: 0, y: -8 }}
-        transition={{ duration: 0.35, ease: 'easeOut' }}
-        className="glass"
-        style={{
-          marginTop: 20,
-          padding: '22px 24px',
-          borderColor: borderBg,
-          background: cardBg,
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <motion.span
-              initial={{ scale: 0 }}
-              animate={{ scale: 1 }}
-              transition={{ type: 'spring', stiffness: 260, damping: 16, delay: 0.1 }}
-              style={{
-                width: 14,
-                height: 14,
-                borderRadius: '50%',
-                background: accentColor,
-                flex: 'none',
-              }}
-            />
-            <strong style={{ fontSize: '1.15rem' }}>
-              {result.verdict || (isFake ? 'Manipulated / Deepfake' : isUncertain ? 'Uncertain / Borderline' : 'Authentic / Real')}
-            </strong>
+    <section className="result" aria-labelledby="result-h" aria-live="polite">
+      <div className="result-top">
+        <div className={`result-verdict ${state.cls}`}>
+          <div className="result-class">
+            <i /> {known ? cls : 'Unrecognized result'}
           </div>
-          <span className="pill" style={{ color: accentColor, borderColor: borderBg }}>
-            {cls} · {typeof result.confidence === 'number' ? `${result.confidence}% confidence` : 'scored'}
-          </span>
+          <h2 id="result-h" className="result-title">{state.title}</h2>
+          {result.verdict && <p style={{ color: 'var(--text-2)' }}>{result.verdict}</p>}
+
+          {num(result.confidence) !== null && (
+            <div className="result-conf">
+              <b>{result.confidence}%</b>
+              <span>model confidence</span>
+            </div>
+          )}
+          <p className="result-note">
+            Confidence is the higher of the two class probabilities returned by the model. It is an estimate for
+            this clip, not proof of authenticity or manipulation.
+          </p>
         </div>
 
-        <div style={{ display: 'flex', gap: 24, marginTop: 16 }}>
-          <ProbBar label="Real" value={result.real_probability} color="var(--real)" />
-          <ProbBar label="Fake" value={result.fake_probability} color="var(--fake)" />
+        <div className="result-media">
+          {previewUrl && <video src={previewUrl} controls preload="metadata" aria-label="Analyzed video" />}
+          {file && <div className="name" title={file.name}>{file.name}</div>}
+          {!previewUrl && <p className="muted" style={{ fontSize: 14 }}>Media preview unavailable.</p>}
+        </div>
+      </div>
+
+      <div className="result-body">
+        <div className="result-sec">
+          <h3>Class probabilities</h3>
+          <div className="prob">
+            <ProbRow label="Real" value={result.real_probability} color="var(--real)" />
+            <ProbRow label="Fake" value={result.fake_probability} color="var(--fake)" />
+          </div>
         </div>
 
         {warnings.length > 0 && (
-          <div
-            style={{
-              marginTop: 16,
-              padding: '10px 14px',
-              borderRadius: 8,
-              border: '1px solid rgba(251,191,36,0.35)',
-              background: 'rgba(251,191,36,0.06)',
-              fontSize: '0.83rem',
-              color: 'var(--pending)',
-            }}
-          >
-            {warnings.map((w, idx) => (
-              <div key={idx}>{w}</div>
-            ))}
+          <div className="result-sec">
+            <div className="callout">
+              <Icon name="alert" />
+              <div>{warnings.map((w, i) => <p key={i}>{w}</p>)}</div>
+            </div>
           </div>
         )}
 
-        {Object.keys(branchScores).length > 0 && (
-          <div style={{ marginTop: 20 }}>
-            <div style={{ fontSize: '0.85rem', color: 'var(--text-dim)', marginBottom: 10 }}>
-              Branch & distribution signals
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
-              {branchScores.semantic_spatial && (
-                <SignalBox
-                  title="Semantic (EfficientNet-B0)"
-                  value={`${Math.round((branchScores.semantic_spatial.score || 0) * 1000) / 10}% fake`}
-                  sub={branchScores.semantic_spatial.label}
+        {Object.keys(branches).length > 0 && (
+          <div className="result-sec">
+            <h3>Branch signals</h3>
+            <div className="signals">
+              {branches.semantic_spatial && (
+                <Signal
+                  title="Semantic · EfficientNet-B0"
+                  value={pct(branches.semantic_spatial.score)}
+                  sub={`manipulation probability · ${branches.semantic_spatial.label ?? ''}`}
                 />
               )}
-              {branchScores.temporal_consistency && (
-                <SignalBox
-                  title="Temporal (ResNet-18 + LSTM)"
-                  value={`${Math.round((branchScores.temporal_consistency.score || 0) * 1000) / 10}% fake`}
-                  sub={branchScores.temporal_consistency.label}
+              {branches.temporal_consistency && (
+                <Signal
+                  title="Temporal · ResNet-18 + LSTM"
+                  value={pct(branches.temporal_consistency.score)}
+                  sub={`manipulation probability · ${branches.temporal_consistency.label ?? ''}`}
                 />
               )}
-              {branchScores.distribution_distance && (
-                <SignalBox
-                  title="Mahalanobis Distance"
-                  value={
-                    branchScores.distribution_distance.mahalanobis_distance != null
-                      ? String(branchScores.distribution_distance.mahalanobis_distance)
-                      : '—'
-                  }
-                  sub="Ledoit-Wolf 575-D distance"
+              {branches.distribution_distance && (
+                <Signal
+                  title="Mahalanobis distance"
+                  value={val(branches.distribution_distance.mahalanobis_distance)}
+                  sub="Ledoit-Wolf distance from the real reference"
                 />
               )}
             </div>
@@ -120,98 +101,71 @@ export default function ResultCard({ result }) {
         )}
 
         {Object.keys(forensic).length > 0 && (
-          <div style={{ marginTop: 16 }}>
-            <div style={{ fontSize: '0.85rem', color: 'var(--text-dim)', marginBottom: 8 }}>
-              Handcrafted forensic cues (63-D)
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))', gap: 10 }}>
-              <SignalBox title="SRM Noise Energy" value={fmtVal(forensic.srm_residual_noise)} sub="24-D residuals" />
-              <SignalBox title="Texture Entropy" value={fmtVal(forensic.texture_entropy)} sub="21-D LBP/stats" />
-              <SignalBox
-                title="Landmark Jitter"
-                value={forensic.landmark_motion_valid ? fmtVal(forensic.facial_landmark_jitter) : 'Unavailable'}
-                sub={forensic.landmark_motion_valid ? 'Valid lock (12-D)' : 'Flag=0 (not tracked)'}
+          <div className="result-sec">
+            <h3>Forensic cues</h3>
+            <div className="signals four">
+              <Signal title="SRM residual noise" value={val(forensic.srm_residual_noise)} sub="Mean residual energy" />
+              <Signal title="Texture entropy" value={val(forensic.texture_entropy)} sub="LBP texture statistic" />
+              <Signal
+                title="Landmark jitter"
+                value={forensic.landmark_motion_valid ? val(forensic.facial_landmark_jitter) : 'Unavailable'}
+                sub={forensic.landmark_motion_valid ? 'Facial landmark motion' : 'Face not tracked reliably'}
               />
-              <SignalBox
-                title="rPPG Pulse Ratio"
-                value={forensic.rppg_valid ? fmtVal(forensic.rppg_biological_pulse_ratio) : 'Unavailable'}
-                sub={forensic.rppg_valid ? 'Valid pulse (4-D)' : 'Flag=0 (unavailable)'}
+              <Signal
+                title="rPPG pulse ratio"
+                value={forensic.rppg_valid ? val(forensic.rppg_biological_pulse_ratio) : 'Unavailable'}
+                sub={forensic.rppg_valid ? 'Pulse spectral peak ratio' : 'Signal not recoverable'}
               />
             </div>
           </div>
         )}
 
-        {Array.isArray(result.reasons) && result.reasons.length > 0 && (
-          <div style={{ marginTop: 20 }}>
-            <div style={{ fontSize: '0.85rem', color: 'var(--text-dim)', marginBottom: 8 }}>
-              Diagnostic summary
-            </div>
-            <ul style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {result.reasons.map((reason, i) => (
-                <motion.li
-                  key={i}
-                  initial={{ opacity: 0, x: -6 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: 0.1 + i * 0.05 }}
-                  style={{ fontSize: '0.86rem', color: 'var(--text)', lineHeight: 1.5 }}
-                >
-                  {reason}
-                </motion.li>
-              ))}
+        {reasons.length > 0 && (
+          <div className="result-sec">
+            <h3>Diagnostic summary</h3>
+            <ul className="diag">
+              {reasons.map((r, i) => <li key={i}><span>{r}</span></li>)}
             </ul>
           </div>
         )}
 
-        <div style={{ marginTop: 16, fontSize: '0.76rem', color: 'var(--text-dimmer)', display: 'flex', gap: 14, flexWrap: 'wrap' }}>
-          {result.video_id && <span>Video ID: {result.video_id}</span>}
-          {result.model_version && <span>Model: {result.model_version}</span>}
-          {(result.processing_time_ms || meta.inference_time_ms) && (
-            <span>Time: {result.processing_time_ms || meta.inference_time_ms} ms</span>
-          )}
-          {meta.device && <span>Device: {meta.device}</span>}
+        <div className="meta-row">
+          {result.video_id && <span>ID {result.video_id}</span>}
+          {result.model_version && <span>Model {result.model_version}</span>}
+          {num(time) !== null && <span>Processed in {(time / 1000).toFixed(1)} s</span>}
+          {meta.device && <span>Device {meta.device}</span>}
+          {meta.frames_sampled != null && <span>{meta.frames_sampled} frames sampled</span>}
+          {meta.fused_dim != null && <span>{meta.fused_dim}-D fused vector</span>}
         </div>
-      </motion.div>
-    </AnimatePresence>
+      </div>
+
+      <div className="result-actions">
+        <button type="button" className="btn btn-primary" onClick={onReset}>
+          <Icon name="refresh" /> Analyze another file
+        </button>
+      </div>
+    </section>
   );
 }
 
-function fmtVal(v) {
-  return typeof v === 'number' ? String(v) : '—';
-}
-
-function SignalBox({ title, value, sub }) {
+function ProbRow({ label, value, color }) {
+  const v = num(value);
   return (
-    <div
-      style={{
-        padding: '10px 12px',
-        borderRadius: 10,
-        border: '1px solid var(--border)',
-        background: 'rgba(255,255,255,0.02)',
-      }}
-    >
-      <div style={{ fontSize: '0.74rem', color: 'var(--text-dimmer)' }}>{title}</div>
-      <div style={{ fontSize: '0.98rem', fontWeight: 600, marginTop: 2 }}>{value}</div>
-      {sub && <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)', marginTop: 2 }}>{sub}</div>}
+    <div className="prob-row">
+      <div className="top"><span>{label}</span><b>{pct(value)}</b></div>
+      <div className="meter" role="img" aria-label={`${label} probability ${pct(value)}`}>
+        <span style={{ width: `${v === null ? 0 : Math.max(0, Math.min(1, v)) * 100}%`, background: color }} />
+      </div>
     </div>
   );
 }
 
-function ProbBar({ label, value, color }) {
-  const pct = Math.round((value || 0) * 1000) / 10;
+function Signal({ title, value, sub }) {
   return (
-    <div style={{ flex: 1 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', marginBottom: 6 }}>
-        <span style={{ color: 'var(--text-dim)' }}>{label}</span>
-        <strong>{pct}%</strong>
-      </div>
-      <div style={{ height: 8, borderRadius: 999, background: 'rgba(255,255,255,0.08)', overflow: 'hidden' }}>
-        <motion.div
-          initial={{ width: 0 }}
-          animate={{ width: `${pct}%` }}
-          transition={{ duration: 0.6, ease: 'easeOut', delay: 0.15 }}
-          style={{ height: '100%', background: color }}
-        />
-      </div>
+    <div className="signal">
+      <span className="t">{title}</span>
+      <span className="v">{value}</span>
+      {sub && <span className="s">{sub}</span>}
     </div>
   );
 }

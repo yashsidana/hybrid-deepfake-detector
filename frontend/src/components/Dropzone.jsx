@@ -1,48 +1,38 @@
 import { useRef, useState } from 'react';
-import { motion } from 'framer-motion';
+import Icon from './Icon.jsx';
 
-const ACCEPT = '.mp4,.avi,.mov,.mkv';
+export const ACCEPT = '.mp4,.avi,.mov,.mkv';
 
-export default function Dropzone({ file, onFile }) {
+export default function Dropzone({ onFile, disabled }) {
   const inputRef = useRef(null);
-  const [dragOver, setDragOver] = useState(false);
+  const [over, setOver] = useState(false);
+
+  const pick = (files) => files && files.length && onFile(files[0]);
 
   return (
-    <motion.div
-      onClick={() => inputRef.current?.click()}
-      onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
-      onDragLeave={() => setDragOver(false)}
-      onDrop={(e) => {
-        e.preventDefault();
-        setDragOver(false);
-        if (e.dataTransfer.files.length) onFile(e.dataTransfer.files[0]);
-      }}
-      animate={{
-        borderColor: dragOver ? 'var(--accent-2)' : 'rgba(255,255,255,0.14)',
-        background: dragOver ? 'rgba(79, 214, 255, 0.06)' : 'transparent',
-        scale: dragOver ? 1.01 : 1,
-      }}
-      style={{
-        border: '2px dashed rgba(255,255,255,0.14)',
-        borderRadius: 16,
-        padding: '48px 24px',
-        textAlign: 'center',
-        cursor: 'pointer',
-      }}
-    >
+    <>
+      <button
+        type="button"
+        className={`dropzone${over ? ' over' : ''}`}
+        disabled={disabled}
+        onClick={() => inputRef.current?.click()}
+        onDragOver={(e) => { e.preventDefault(); setOver(true); }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(e) => { e.preventDefault(); setOver(false); pick(e.dataTransfer.files); }}
+        aria-describedby="dz-help"
+      >
+        <span className="icon-box"><Icon name="upload" /></span>
+        <strong>Drag and drop a video here</strong>
+        <small id="dz-help">MP4, AVI, MOV or MKV · up to 200 MB · one file at a time</small>
+        <span className="btn btn-secondary">Browse files</span>
+      </button>
       <input
         ref={inputRef}
         type="file"
         accept={ACCEPT}
-        style={{ display: 'none' }}
-        onChange={(e) => e.target.files.length && onFile(e.target.files[0])}
+        hidden
+        onChange={(e) => { pick(e.target.files); e.target.value = ''; }}
       />
-      <p style={{ margin: '0 0 4px', fontWeight: 600 }}>
-        {file ? `Selected: ${file.name}` : 'Drag a video here, or click to choose a file'}
-      </p>
-      <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-dimmer)' }}>
-        .mp4, .avi, .mov, .mkv &middot; up to 200MB
-      </p>
-    </motion.div>
+    </>
   );
 }

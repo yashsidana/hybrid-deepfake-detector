@@ -7,6 +7,7 @@ back to random weights) and architecture mismatches fail loudly with clear diagn
 """
 
 from dataclasses import dataclass
+import gc
 import logging
 import os
 
@@ -111,10 +112,11 @@ def inspect_artifacts(config=None, semantic_path=None, temporal_path=None, fusio
 
 def _extract_state_dict(checkpoint, checkpoint_path):
     if isinstance(checkpoint, dict):
+        meta = {k: v for k, v in checkpoint.items() if k not in ("model_state_dict", "state_dict", "optimizer_state_dict")}
         if "model_state_dict" in checkpoint:
-            return checkpoint["model_state_dict"], checkpoint
+            return checkpoint["model_state_dict"], meta
         if "state_dict" in checkpoint:
-            return checkpoint["state_dict"], checkpoint
+            return checkpoint["state_dict"], meta
         if all(isinstance(k, str) for k in checkpoint.keys()):
             return checkpoint, {}
     raise CheckpointCompatibilityError(
@@ -159,6 +161,8 @@ def load_semantic_model(path=None, device=None, config=None):
             f"Failed to load semantic checkpoint {sem_path}: {exc}"
         ) from exc
 
+    del checkpoint, state_dict
+    gc.collect()
     model.eval()
     logger.info(
         "Loaded semantic checkpoint from %s (epoch=%s, device=%s)",
@@ -225,6 +229,8 @@ def load_temporal_model(path=None, device=None, config=None):
             f"Failed to load temporal checkpoint {temp_path}: {exc}"
         ) from exc
 
+    del checkpoint, state_dict
+    gc.collect()
     model.eval()
     logger.info(
         "Loaded temporal checkpoint from %s (epoch=%s, layers=%d, bidirectional=%s, device=%s)",

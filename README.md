@@ -7,7 +7,6 @@ Computer Science and Engineering Department, **Thapar Institute of Engineering a
 [![Launch Live Web Application](https://img.shields.io/badge/Launch%20Live%20Web%20App-Hybrid%20Deepfake%20Detector-2563eb?style=for-the-badge&logo=render&logoColor=white)](https://hybrid-deepfake-detector-demo.onrender.com/analyze)
 
 - **Live Web Application:** [`https://hybrid-deepfake-detector-demo.onrender.com/analyze`](https://hybrid-deepfake-detector-demo.onrender.com/analyze)
-- **Direct Model Inference Deployment (576-D PyTorch + SVM):** [`https://hybrid-deepfake-detector-wdna.onrender.com/analyze`](https://hybrid-deepfake-detector-wdna.onrender.com/analyze)
 
 ---
 
